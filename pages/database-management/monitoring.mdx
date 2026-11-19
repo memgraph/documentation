@@ -289,6 +289,10 @@ The bounds are fixed; no flag changes them.
  | memgraph\_memory\_limit\_bytes | Gauge | Limit on the total memory Memgraph tracks (in bytes). |
  | memgraph\_memory\_tracked\_bytes | Gauge | Memory tracked against that limit (in bytes). |
  | memgraph\_license\_expiry\_timestamp\_seconds | Gauge | Unix time when the license expires. |
+ | memgraph\_workers | Gauge | Number of worker threads that run client queries. |
+ | memgraph\_workers\_busy | Gauge | Number of worker threads running a query. |
+ | memgraph\_worker\_queue\_length | Gauge | Number of tasks waiting for a worker thread. |
+ | process\_start\_time\_seconds | Gauge | Unix time when the Memgraph process started. |
 
 The build, memory limit, and license metrics are global, and `SHOW METRICS
 INFO` doesn't include them; the queries named below show the same information.
@@ -310,6 +314,14 @@ If the license never expires, its expiry time is `+Inf`. Without a valid
 license, the expiry metric is absent. [`SHOW LICENSE
 INFO`](/database-management/server-stats#license-information) shows the expiry
 date as `valid_until`.
+
+The worker metrics and `process_start_time_seconds` are global. The number of
+workers is set by the [`--bolt-num-workers`](/database-management/configuration#bolt) flag. A worker
+whose query waits on a lock counts as busy, and the queue includes the subtasks
+of [parallel queries](/querying/parallel-execution). If the `--scheduler` flag is
+set to `asio`, the three worker gauges are absent. `SHOW METRICS INFO` reports
+the four metrics as `Workers`, `WorkersBusy`, `WorkerQueueLength`, and
+`ProcessStartTime`.
 
 #### Index metrics
 
@@ -347,6 +359,12 @@ date as `valid_until`.
  | memgraph\_unreleased\_delta\_objects | Gauge | Number of unreleased delta objects. |
  | memgraph\_gc\_latency\_seconds | Histogram | GC total cleanup time. |
  | memgraph\_gc\_skiplist\_cleanup\_latency\_seconds | Histogram | GC time spent cleaning skiplists in indexes. |
+ | memgraph\_gc\_running\_seconds | Gauge | Time the running GC has taken so far. |
+
+`memgraph_gc_running_seconds` is `0` when no garbage collection is running, and
+always `0` in `ON_DISK_TRANSACTIONAL` mode. `SHOW METRICS INFO` doesn't include
+it; [`SHOW TRANSACTIONS`](/fundamentals/transactions#garbage-collection-rows)
+shows a running collection, with its time so far in `elapsed_ms`.
 
 #### Operator metrics
 
@@ -466,6 +484,26 @@ Session metrics are global; they are not scoped to any individual database.
  | ---- | ---- | ----------- |
  | memgraph\_snapshot\_creation\_latency\_seconds | Histogram | Snapshot creation latency. |
  | memgraph\_snapshot\_recovery\_latency\_seconds | Histogram | Snapshot recovery latency. |
+ | memgraph\_snapshot\_running\_seconds | Gauge | Time the running snapshot has taken so far. |
+ | memgraph\_last\_snapshot\_timestamp\_seconds | Gauge | Unix time of the last snapshot. |
+ | memgraph\_snapshot\_failures\_total | Counter | Number of snapshots that failed, by `reason`. |
+
+The running time is `0` when no snapshot is running, and always `0` in
+`ON_DISK_TRANSACTIONAL` mode. `SHOW METRICS INFO` doesn't include it; [`SHOW
+TRANSACTIONS`](/fundamentals/transactions#snapshot-progress-rows) shows a running
+snapshot, with its time so far in `elapsed_ms`.
+
+The last snapshot time also advances when a [periodic
+snapshot](/fundamentals/data-durability#periodic-snapshots) finds nothing new to
+write, so it can be later than the newest file that `SHOW SNAPSHOTS` lists. It
+is `0` until the first snapshot or periodic check after Memgraph starts.
+`SHOW METRICS INFO` doesn't include it; `SHOW SNAPSHOTS` lists the snapshot
+files with their physical timestamps.
+
+The failure `reason` is `no_space` when the disk is full, or `write_error` for
+any other failure. A snapshot that Memgraph cancels on purpose isn't a failure.
+`SHOW METRICS INFO` reports the failures as `SnapshotFailuresNoSpace` and
+`SnapshotFailuresWriteError`.
 
 #### Stream metrics
 
@@ -488,6 +526,7 @@ Session metrics are global; they are not scoped to any individual database.
  | memgraph\_transient\_errors\_total | Counter | Number of transient errors (errors which can be retried). |
  | memgraph\_write\_write\_conflicts\_total | Counter | Number of write-write conflicts (two transactions modifying the same node simultaneously). |
  | memgraph\_aborted\_queries\_total | Counter | Number of aborted queries, by `reason`. |
+ | memgraph\_longest\_transaction\_seconds | Gauge | Age of the oldest open transaction. |
 
 The `reason` label of `memgraph_aborted_queries_total` is one of:
 
@@ -509,6 +548,12 @@ An aborted query also counts as a failed prepare or a failed pull. `SHOW METRICS
 INFO` reports the four reasons as `AbortedQueriesMemoryLimit`,
 `AbortedQueriesTimeout`, `AbortedQueriesTerminated`, and
 `AbortedQueriesShutdown`.
+
+`memgraph_longest_transaction_seconds` is `0` when no transaction is open on the
+database. Snapshots and garbage collection don't count. `SHOW METRICS INFO`
+doesn't include it; [`SHOW
+TRANSACTIONS`](/fundamentals/transactions#show-transactions) shows the age of
+each open transaction in `elapsed_ms`.
 
 #### Trigger metrics
 
