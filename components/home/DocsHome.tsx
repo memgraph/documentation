@@ -47,9 +47,9 @@ const PRODUCTS: Product[] = [
     glow: "from-[#FFC500] via-[#FB6E00] to-[#720096]",
     links: [
       { title: "Getting started", href: "/database/getting-started" },
-      { title: "Query with Cypher", href: "/database/querying" },
-      { title: "Deploy to production", href: "/database/deployment" },
-      { title: "Release notes", href: "/database/release-notes" },
+      { title: "Build with AI", href: "/database/ai-ecosystem" },
+      { title: "Querying", href: "/database/querying" },
+      { title: "Advanced algorithms", href: "/database/advanced-algorithms" },
     ],
   },
   {
