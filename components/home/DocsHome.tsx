@@ -46,9 +46,8 @@ const PRODUCTS: Product[] = [
     audience: "Developers and operators",
     glow: "from-[#FFC500] via-[#FB6E00] to-[#720096]",
     links: [
-      { title: "Run your first query in minutes", href: "/database/getting-started" },
-      { title: "Query your graph", href: "/database/querying" },
-      { title: "Run graph algorithms", href: "/database/advanced-algorithms" },
+      { title: "Quick start", href: "/database/getting-started" },
+      { title: "Import your data", href: "/database/data-migration" },
       { title: "Build AI applications", href: "/database/ai-ecosystem" },
     ],
   },
