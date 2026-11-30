@@ -1,8 +1,6 @@
 import React from "react";
 import Image from "next/image";
 import Link from "next/link";
-import { useRouter } from "next/router";
-import { ThemeSwitch } from "nextra-theme-docs";
 
 const ExternalLink = ({ href, children }) => (
     <a href={href} target="_blank" rel="noopener noreferrer" className="external-link">
@@ -70,8 +68,6 @@ const COLUMNS = [
 ];
 
 const Footer = () => {
-  // The docs home has no sidebar, so its light/dark switch lives here instead.
-  const { pathname } = useRouter();
   return (
     <div className="whole-footer-wrapper">
       <footer className="flex flex-col pt-[56px] lg:pt-[107px] pb-[56px] px-[40px] lg:px-[156px] bg-[#F9F9F9] dark:bg-[#231F20] items-center">
@@ -97,8 +93,7 @@ const Footer = () => {
             </div>
           ))}
         </div>
-        <div className="flex flex-row items-center gap-4 text-[11px] text-[#646265] font-normal dark:text-[#E6E6E6]">
-          {pathname === "/" && <ThemeSwitch />}
+        <div className="flex flex-row text-[11px] text-[#646265] font-normal dark:text-[#E6E6E6]">
           Copyright © {new Date().getFullYear()} Memgraph
         </div>
       </footer>

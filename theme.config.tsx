@@ -3,6 +3,7 @@ import { DocsThemeConfig } from "nextra-theme-docs";
 import AlgoliaSearch from "./components/algolia-search/AlgoliaSearch";
 import ConnectAI from "./components/connect-ai/ConnectAI";
 import Footer from "./components/Footer";
+import ThemeToggle from "./components/ThemeToggle";
 import { HeadComponent } from "./components/HeadComponent";
 import { MemgraphLogo } from "./components/icons/MemgraphLogo";
 
@@ -21,7 +22,12 @@ const config: DocsThemeConfig = {
     component: AlgoliaSearch,
   },
   navbar: {
-    extraContent: <ConnectAI />,
+    extraContent: (
+      <>
+        <ThemeToggle />
+        <ConnectAI />
+      </>
+    ),
   },
   docsRepositoryBase: "https://github.com/memgraph/documentation/tree/main",
   footer: { component: Footer},
