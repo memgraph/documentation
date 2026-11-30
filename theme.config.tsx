@@ -6,17 +6,22 @@ import Footer from "./components/Footer";
 import ThemeToggle from "./components/ThemeToggle";
 import { HeadComponent } from "./components/HeadComponent";
 import { MemgraphLogo } from "./components/icons/MemgraphLogo";
+import { DiscordIcon, GitHubIcon } from "./components/NavIcons";
 
 const config: DocsThemeConfig = {
   logo: MemgraphLogo,
-  darkMode: true,
+  // The light/dark switch is a button in the navbar (ThemeToggle), so Nextra's
+  // own select at the bottom of the sidebar is off. Dark mode itself still works.
+  darkMode: false,
   // Product tabs preview: the logo is the product switcher button, so Nextra doesn't wrap it in a link.
   logoLink: false,
   project: {
     link: "https://github.com/memgraph/memgraph",
+    icon: <GitHubIcon />,
   },
   chat: {
     link: "https://discord.gg/memgraph",
+    icon: <DiscordIcon />,
   },
   search: {
     component: AlgoliaSearch,
