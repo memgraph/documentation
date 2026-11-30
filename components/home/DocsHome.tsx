@@ -60,8 +60,9 @@ const PRODUCTS: Product[] = [
     audience: "Data and platform engineers",
     glow: "from-[#DD2222] to-[#8C0082] dark:from-[#F0383B] dark:to-[#C21AA8]",
     links: [
-      { title: "Run your first federated query", href: "/memgraph-zero/memgql/quick-start" },
-      { title: "Connect your data sources", href: "/memgraph-zero/memgql/connect" },
+      { title: "Quick start", href: "/memgraph-zero/memgql/quick-start" },
+      { title: "Connect your data", href: "/memgraph-zero/memgql/connect" },
+      { title: "Give AI agents access to your data", href: "/memgraph-zero/memgql/use-cases/agentic" },
     ],
   },
   {
@@ -74,8 +75,9 @@ const PRODUCTS: Product[] = [
     glow: "from-[#DD2222] to-[#8C0082] dark:from-[#F0383B] dark:to-[#C21AA8]",
     badge: "New",
     links: [
-      { title: "Install", href: "/memgraph-lore/install" },
-      { title: "Release notes", href: "/memgraph-lore/release-notes" },
+      { title: "Quick start", href: "/memgraph-lore/install" },
+      { title: "Connect your data", href: "/memgraph-lore/install" },
+      { title: "Ask questions and build reports", href: "/memgraph-lore" },
     ],
   },
 ];
@@ -157,7 +159,7 @@ export default function DocsHome() {
                   </p>
                   <ul className="mt-6 space-y-1 border-t border-neutral-200 pt-4 dark:border-white/10">
                     {p.links.map((l) => (
-                      <li key={l.href}>
+                      <li key={l.title}>
                         <NextLink
                           href={l.href}
                           className="group/link flex items-center justify-between rounded-md px-2 py-1.5 text-sm text-neutral-700 transition hover:bg-neutral-100 hover:text-neutral-900 dark:text-neutral-300 dark:hover:bg-white/5 dark:hover:text-white"
