@@ -23,11 +23,11 @@ const SITE = 'https://memgraph.com/docs'
 // Sections moved under "## Optional" - reference material an agent can skip
 // when context is tight, per the llms.txt spec.
 const OPTIONAL_PREFIXES = [
-  '/release-notes',
-  '/advanced-algorithms/available-algorithms',
-  // Not in the root _meta.ts, so it would otherwise become a top-level section
+  '/database/release-notes',
+  '/database/advanced-algorithms/available-algorithms',
+  // Not in the database _meta.ts, so it would otherwise become a top-level section
   // named after its own question-shaped title.
-  '/coming-soon',
+  '/database/coming-soon',
 ]
 
 const PAGE_EXTS = ['.mdx', '.md']
@@ -436,8 +436,10 @@ function partition(nodes) {
 
 function build() {
   const tree = buildTree(PAGES, '')
-  const home = tree.find((n) => n.route === '/index')
-  const sections = tree.filter((n) => n.route !== '/index')
+  // Memgraph Database's overview is the Overview; its sections are listed one by
+  // one, as before the product tabs. Zero and Lore follow as one section each.
+  const home = tree.find((n) => n.route === '/database')
+  const sections = [...(home?.children ?? []), ...tree.filter((n) => n !== home)]
 
   emitMarkdown(tree)
 
@@ -464,20 +466,20 @@ function build() {
     '',
     '- Search these docs over MCP at `https://mcp-docs.memgraph.com`, with no API key.',
     '  In Claude Code: `claude mcp add --transport http memgraph-docs https://mcp-docs.memgraph.com`.',
-    `  Other clients: ${SITE}/getting-started/coding-with-ai/docs-mcp.md.`,
+    `  Other clients: ${SITE}/database/getting-started/coding-with-ai/docs-mcp.md.`,
     '- Without the MCP, read any page as Markdown: add `.md` to a `https://memgraph.com/docs/` URL,',
     '  or pick a page from the list below.',
     '- Install Memgraph Agent Skills for Cypher, data modeling, MAGE algorithms, query',
     '  modules and GraphRAG with `npx skills add memgraph/skills`. In Claude Code:',
     '  `/plugin marketplace add memgraph/marketplace`, then `/plugin install memgraph@memgraph`.',
     '  In Codex: `codex plugin marketplace add memgraph/marketplace`, then `codex plugin add memgraph@memgraph`.',
-    `  Skill list: ${SITE}/getting-started/coding-with-ai/plugins.md.`,
+    `  Skill list: ${SITE}/database/getting-started/coding-with-ai/plugins.md.`,
     '- If what you know about Memgraph may be out of date, check what changed first.',
     '  Some old commands still run but return different results: since 3.11, node and',
     '  relationship counts come from `SHOW STORAGE INFO ON CURRENT DATABASE`.',
-    `  Each version in the release notes has a "Breaking changes" section: ${SITE}/release-notes.md.`,
-    `  Upgrade steps for specific versions: ${SITE}/database-management/upgrades/specific-versions.md.`,
-    `  Deprecated and removed flags: ${SITE}/database-management/upgrades/deprecated-features.md.`
+    `  Each version in the release notes has a "Breaking changes" section: ${SITE}/database/release-notes.md.`,
+    `  Upgrade steps for specific versions: ${SITE}/database/database-management/upgrades/specific-versions.md.`,
+    `  Deprecated and removed flags: ${SITE}/database/database-management/upgrades/deprecated-features.md.`
   )
   lines.push('')
 
@@ -485,7 +487,7 @@ function build() {
     lines.push('## Overview')
     lines.push('')
     lines.push(
-      `- [${home.title}](${SITE}/index.md): ${truncate(home.description)}`
+      `- [${home.title}](${SITE}${home.route}.md): ${truncate(home.description)}`
     )
     lines.push('')
   }

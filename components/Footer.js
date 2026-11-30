@@ -34,22 +34,22 @@ const Footer = () => {
           Documentation
         </div>
         <div className="text-[#231F20] text-[16px] leading-[31px] font-normal dark:text-[#E6E6E6]">
-          <Link href="/getting-started">Get started</Link>
+          <Link href="/database/getting-started">Get started</Link>
         </div>
         <div className="text-[#231F20] text-[16px] leading-[31px] font-normal dark:text-[#E6E6E6]">
-          <Link href="/data-migration">Migrate data</Link>
+          <Link href="/database/data-migration">Migrate data</Link>
         </div>
         <div className="text-[#231F20] text-[16px] leading-[31px] font-normal dark:text-[#E6E6E6]">
-          <Link href="/querying">Query data</Link>
+          <Link href="/database/querying">Query data</Link>
         </div>
         <div className="text-[#231F20] text-[16px] leading-[31px] font-normal dark:text-[#E6E6E6]">
-          <Link href="/custom-query-modules">Create an app</Link>
+          <Link href="/database/custom-query-modules">Create an app</Link>
         </div>
         <div className="text-[#231F20] text-[16px] leading-[31px] font-normal dark:text-[#E6E6E6]">
-          <Link href="/memgraph-lab">Visualize data</Link>
+          <Link href="/database/memgraph-lab">Visualize data</Link>
         </div>
         <div className="text-[#231F20] text-[16px] leading-[31px] font-normal dark:text-[#E6E6E6]">
-          <Link href="/advanced-algorithms">Use advanced algorithms</Link>
+          <Link href="/database/advanced-algorithms">Use advanced algorithms</Link>
         </div>
       </div>
       <div className="flex flex-col gap-[12px]">

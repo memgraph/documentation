@@ -74,7 +74,7 @@ git checkout main && git pull
 git checkout -b release/<version>
 ```
 
-## Step 4 — Edit `pages/release-notes.mdx`
+## Step 4 — Edit `pages/database/release-notes.mdx`
 
 The file has this high-level structure:
 
@@ -172,7 +172,7 @@ version matches its heading.
 ## Step 5 — Commit and push
 
 ```bash
-git add pages/release-notes.mdx
+git add pages/database/release-notes.mdx
 git commit -m "Add Memgraph <new_version> release note titles"
 git push -u origin release/<version>
 ```

@@ -31,12 +31,14 @@ const ProductLogo = ({ name }: { name: "zero" | "lore" }) => {
 
 const PRODUCTS: Product[] = [
   {
-    name: "Memgraph",
-    href: "/memgraph",
+    name: "Memgraph Database",
+    href: "/database",
     logo: (
       <span className="flex items-center gap-2">
-        <img className="h-7 w-auto" src="/docs/memgraph-logo-navigation.svg" alt="Memgraph logo" />
-        <span className="product-logo-label text-lg font-semibold">Memgraph</span>
+        <img className="h-7 w-auto" src="/docs/memgraph-logo-navigation.svg" alt="Memgraph Database logo" />
+        <span className="product-logo-label text-lg">
+          Memgraph <b className="font-bold">Database</b>
+        </span>
       </span>
     ),
     tagline:
@@ -44,10 +46,10 @@ const PRODUCTS: Product[] = [
     audience: "Developers and operators",
     glow: "from-[#FFC500] via-[#FB6E00] to-[#720096]",
     links: [
-      { title: "Getting started", href: "/getting-started" },
-      { title: "Query with Cypher", href: "/querying" },
-      { title: "Deploy to production", href: "/deployment" },
-      { title: "Release notes", href: "/release-notes" },
+      { title: "Getting started", href: "/database/getting-started" },
+      { title: "Query with Cypher", href: "/database/querying" },
+      { title: "Deploy to production", href: "/database/deployment" },
+      { title: "Release notes", href: "/database/release-notes" },
     ],
   },
   {
@@ -81,20 +83,20 @@ const PRODUCTS: Product[] = [
 ];
 
 const POPULAR = [
-  { title: "Install Memgraph", text: "Docker, Linux packages or the cloud.", href: "/getting-started/install-memgraph" },
-  { title: "Connect your AI assistant", text: "Agent Skills and the docs MCP server.", href: "/getting-started/coding-with-ai" },
-  { title: "GraphRAG", text: "Retrieve context by traversing a knowledge graph.", href: "/ai-ecosystem/graph-rag" },
-  { title: "AI memory", text: "Give agents memory that persists and connects.", href: "/ai-ecosystem/ai-memory" },
-  { title: "Graph algorithms", text: "PageRank, communities, paths and more.", href: "/advanced-algorithms" },
-  { title: "Migrate from Neo4j", text: "Move your data and queries over.", href: "/data-migration/migrate-from-neo4j" },
+  { title: "Install Memgraph", text: "Docker, Linux packages or the cloud.", href: "/database/getting-started/install-memgraph" },
+  { title: "Connect your AI assistant", text: "Agent Skills and the docs MCP server.", href: "/database/getting-started/coding-with-ai" },
+  { title: "GraphRAG", text: "Retrieve context by traversing a knowledge graph.", href: "/database/ai-ecosystem/graph-rag" },
+  { title: "AI memory", text: "Give agents memory that persists and connects.", href: "/database/ai-ecosystem/ai-memory" },
+  { title: "Graph algorithms", text: "PageRank, communities, paths and more.", href: "/database/advanced-algorithms" },
+  { title: "Migrate from Neo4j", text: "Move your data and queries over.", href: "/database/data-migration/migrate-from-neo4j" },
 ];
 
 const TOOLS = [
-  { title: "Memgraph Lab", href: "/memgraph-lab" },
-  { title: "mgconsole", href: "/getting-started/cli" },
-  { title: "Memgraph Agent", href: "/memgraph-agent" },
-  { title: "Client libraries", href: "/client-libraries" },
-  { title: "Docs MCP server", href: "/getting-started/coding-with-ai/docs-mcp" },
+  { title: "Memgraph Lab", href: "/database/memgraph-lab" },
+  { title: "mgconsole", href: "/database/getting-started/cli" },
+  { title: "Memgraph Agent", href: "/database/memgraph-agent" },
+  { title: "Client libraries", href: "/database/client-libraries" },
+  { title: "Docs MCP server", href: "/database/getting-started/coding-with-ai/docs-mcp" },
 ];
 
 const Arrow = () => (
@@ -138,13 +140,13 @@ export default function DocsHome() {
           </p>
           <div className="mt-10 flex flex-wrap items-center justify-center gap-4">
             <NextLink
-              href="/getting-started"
+              href="/database/getting-started"
               className="group inline-flex items-center gap-2 rounded-full bg-gradient-to-r from-[#FB6E00] via-[#FF0097] to-[#720096] px-6 py-3 text-sm font-semibold text-white shadow-lg shadow-[#FF0097]/25 transition hover:shadow-xl hover:shadow-[#FF0097]/40"
             >
               Get started <Arrow />
             </NextLink>
             <NextLink
-              href="/getting-started/coding-with-ai"
+              href="/database/getting-started/coding-with-ai"
               className="group inline-flex items-center gap-2 rounded-full border border-neutral-300 bg-white/70 px-6 py-3 text-sm font-semibold text-neutral-800 backdrop-blur transition hover:border-neutral-400 dark:border-white/15 dark:bg-white/5 dark:text-white dark:hover:border-white/30"
             >
               Connect your AI assistant <Arrow />

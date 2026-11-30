@@ -22,7 +22,7 @@ such as [IF NOT EXISTS]), ```cypher invalid (shown as wrong on purpose), ```cyph
 (Neo4j syntax), ```cypher output. Examples with <placeholders>, ... or $parameters are
 not run, but the names in them are still checked.
 
-The image is the newest Memgraph release in pages/release-notes.mdx. On PRs the check
+The image is the newest Memgraph release in pages/database/release-notes.mdx. On PRs the check
 runs only for PRs into main: docs on a release branch describe a Memgraph that isn't out
 yet, so their examples are checked when the release branch is merged into main. If that
 version's image isn't published yet, the check fails and says to rerun it once it is.
@@ -109,7 +109,7 @@ if not run_pages and not check_flags:
 
 def releases():
     """Memgraph versions in the release notes, newest first."""
-    text = (PAGES / 'release-notes.mdx').read_text(errors='replace')
+    text = (PAGES / 'database' / 'release-notes.mdx').read_text(errors='replace')
     vs = {tuple(map(int, v)) for v in re.findall(r'^#{2,4}\s+Memgraph v(\d+)\.(\d+)\.(\d+)', text, re.M)}
     return ['.'.join(map(str, v)) for v in sorted(vs, reverse=True)]
 

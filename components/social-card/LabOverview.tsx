@@ -9,22 +9,22 @@ export function LabOverview() {
       <SocialCard 
         title="Getting started →"
         body="Learn the Memgraph Lab installation and deployment best practices."
-        href="/docs/memgraph-lab/getting-started"
+        href="/docs/database/memgraph-lab/getting-started"
       />
       <SocialCard 
         title="Querying →"
         body="Discover how to execute Cypher queries, explore query results, and optimize performance."
-        href="/docs/memgraph-lab/querying"
+        href="/docs/database/memgraph-lab/querying"
       />
       <SocialCard 
         title="Features →"
         body="Explore features such as GraphChat, monitoring, sharing features, and more."
-        href="/docs/memgraph-lab/features"
+        href="/docs/database/memgraph-lab/features"
       />
       <SocialCard 
         title="Configuration →"
         body="Learn how to configure Memgraph Lab in Docker environment using environment variables."
-        href="/docs/memgraph-lab/configuration"
+        href="/docs/database/memgraph-lab/configuration"
       />
       </SocialCards>
       </div>

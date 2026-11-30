@@ -1,6 +1,6 @@
 ---
 name: write-changelog-item
-description: Create/write the changelog item / release note for a given Github PR in `pages/release-notes.mdx` on the release branch. Use when asked to write a release note or changelog entry, or when `check-release` finds a PR missing from the release notes.
+description: Create/write the changelog item / release note for a given Github PR in `pages/database/release-notes.mdx` on the release branch. Use when asked to write a release note or changelog entry, or when `check-release` finds a PR missing from the release notes.
 ---
 
 Writes one release note for a Memgraph PR. When listing several PRs, sort
@@ -152,7 +152,7 @@ wording where useful. If there is none yet, say so.
 Any docs text you write for propagation must follow the same user-friendly,
 user-centric rules as the release note.
 
-## Placing the item in `pages/release-notes.mdx`
+## Placing the item in `pages/database/release-notes.mdx`
 
 1. Put the bullet in the correct section/block for the release (for example
    Breaking changes, New features, Bug fixes).
