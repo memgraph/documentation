@@ -15,13 +15,17 @@ type Product = {
   links: { title: string; href: string }[];
 };
 
+// Zero and Lore brand lockup: the dark icon (both brands use it at 32 px and
+// below, on any background), then "Memgraph" Regular and the product name Bold.
 const ProductLogo = ({ name }: { name: "zero" | "lore" }) => {
-  const alt = `Memgraph ${name === "zero" ? "Zero" : "Lore"} logo`;
+  const product = name === "zero" ? "Zero" : "Lore";
   return (
-    <>
-      <img className="product-logo-light h-7 w-auto" src={`/docs/product-logos/${name}-logo.svg`} alt={alt} />
-      <img className="product-logo-dark h-7 w-auto" src={`/docs/product-logos/${name}-logo-dark.svg`} alt={alt} />
-    </>
+    <span className="flex items-center gap-2">
+      <img className="h-7 w-auto" src={`/docs/product-logos/${name}-icon.svg`} alt={`Memgraph ${product} logo`} />
+      <span className="product-logo-label text-lg">
+        Memgraph <b className="font-bold">{product}</b>
+      </span>
+    </span>
   );
 };
 
@@ -53,7 +57,7 @@ const PRODUCTS: Product[] = [
     tagline:
       "Query data where it lives. Run graph queries over PostgreSQL, ClickHouse, Snowflake and data lakes, without moving the data.",
     audience: "Data and platform engineers",
-    glow: "from-[#FF0097] via-[#DD2222] to-[#720096]",
+    glow: "from-[#DD2222] to-[#8C0082] dark:from-[#F0383B] dark:to-[#C21AA8]",
     links: [
       { title: "MemGQL quick start", href: "/memgraph-zero/memgql/quick-start" },
       { title: "Connect data sources", href: "/memgraph-zero/memgql/connect" },
@@ -64,9 +68,10 @@ const PRODUCTS: Product[] = [
     name: "Memgraph Lore",
     href: "/memgraph-lore",
     logo: <ProductLogo name="lore" />,
-    tagline: "Placeholder. A commercial product for business analysts, with its own install.",
+    tagline:
+      "Graph intelligence workspace. Domain experts ask questions, follow the evidence, turn findings into reports.",
     audience: "Business analysts",
-    glow: "from-[#FFC500] via-[#FB6E00] to-[#FF0097]",
+    glow: "from-[#DD2222] to-[#8C0082] dark:from-[#F0383B] dark:to-[#C21AA8]",
     badge: "New",
     links: [
       { title: "Install", href: "/memgraph-lore/install" },
@@ -153,14 +158,13 @@ export default function DocsHome() {
           <div className="grid gap-6 md:grid-cols-3">
             {PRODUCTS.map((p) => (
               <div key={p.name} className="group relative rounded-2xl p-px">
-                {/* Gradient border that lights up on hover */}
+                {/* Gradient border that sharpens on hover (no glow: off-brand for Zero and Lore) */}
                 <div aria-hidden="true" className={`absolute inset-0 rounded-2xl bg-gradient-to-br ${p.glow} opacity-20 transition-opacity duration-300 group-hover:opacity-100`} />
-                <div aria-hidden="true" className={`absolute inset-0 -z-10 rounded-2xl bg-gradient-to-br ${p.glow} opacity-0 blur-2xl transition-opacity duration-300 group-hover:opacity-30`} />
                 <div className="relative flex h-full flex-col rounded-2xl bg-white p-6 dark:bg-[#18181b]">
                   <div className="flex items-center justify-between">
                     <NextLink href={p.href} className="flex items-center">{p.logo}</NextLink>
                     {p.badge && (
-                      <span className="rounded-full bg-gradient-to-r from-[#FFC500] to-[#FF0097] px-2.5 py-0.5 text-[11px] font-bold uppercase tracking-wide text-white">
+                      <span className="rounded-full border border-[#FEEEDD] bg-[#FEEEDD] px-2.5 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-[#C24E10] dark:bg-transparent dark:text-[#FEEEDD]">
                         {p.badge}
                       </span>
                     )}
