@@ -61,9 +61,8 @@ const PRODUCTS: Product[] = [
     audience: "Data and platform engineers",
     glow: "from-[#DD2222] to-[#8C0082] dark:from-[#F0383B] dark:to-[#C21AA8]",
     links: [
-      { title: "MemGQL quick start", href: "/memgraph-zero/memgql/quick-start" },
-      { title: "Connect data sources", href: "/memgraph-zero/memgql/connect" },
-      { title: "Changelog", href: "/memgraph-zero/memgql/changelog" },
+      { title: "Run your first federated query", href: "/memgraph-zero/memgql/quick-start" },
+      { title: "Connect your data sources", href: "/memgraph-zero/memgql/connect" },
     ],
   },
   {
