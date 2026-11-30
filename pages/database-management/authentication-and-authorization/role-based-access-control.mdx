@@ -50,8 +50,8 @@ When a user has multiple roles, their permissions are combined using the
 following rules:
 - **Grants**: If any role grants a permission, the user has that permission
 - **Denies**: If any role denies a permission, the user is denied that
-  permission, unless it's a [weak deny](#make-a-deny-overridable) and another
-  role grants it
+  permission, unless it's a [weak deny](#make-a-deny-overridable) that a grant
+  from another role, or from the user, overrides
 - **Database Access**: If any role grants access to a database, the user has
   access
 - **Fine-grained Permissions**: Label-based, edge type, and property permissions
@@ -424,8 +424,8 @@ DENY AUTH, INDEX TO moderator;
 #### Make a deny overridable
 
 A deny is strong by default: no grant overrides it. A weak deny is the same
-prohibition, except that a grant of the same thing from another role, or from
-the user, overrides it. Use it when a user holds two roles and the broader one
+prohibition, except that a matching grant from another role, or from the user,
+overrides it. Use it when a user holds two roles and the broader one
 should win. Available since Memgraph 3.15.
 
 ```plaintext
@@ -455,20 +455,51 @@ CREATE USER bob;
 SET ROLE FOR bob TO support;
 ```
 
-A grant overrides a weak deny only when it's for the same thing: the same
-privilege, the same label specification or edge type, or the same property on
-the same label specification or edge type.
+Which grant overrides a weak deny depends on what the deny is on. Rules, label
+specifications and `{*}` are explained under [label-based access
+control](#label-based-access-control) and [property-based access
+control](#property-based-access-control).
+
+- **A privilege**: a grant of the same privilege.
+- **A label or edge type**: the deny is checked on each label or edge type it
+  names. On each one, it holds unless a grant of the same permission is on a
+  rule that matches the node or relationship and names that label or edge type.
+- **A property**: as for a label, and the grant must also name the property. A
+  `{*}` grant doesn't override a weak deny on a named property. A weak deny on
+  `{*}` is overridden by a grant of the property, named or `{*}`.
+- **All labels**: a deny on `*` (`ON NODES CONTAINING LABELS *`) is overridden
+  only by a grant on `*`, and a grant on `*` never overrides a deny on a named
+  label.
+
+An override applies per permission. `UPDATE` covers `SET LABEL`,
+`REMOVE LABEL`, `SET PROPERTY`, `CREATE EDGE` and `DELETE EDGE`, so a
+`GRANT SET LABEL` on another role lifts only that part of a `WEAK DENY UPDATE`.
+
+For example, one role weak-denies `READ` on `:Employee, :Manager`, and another
+grants `READ` on `:Employee`. A user holding both gets:
+
+| Node | Result | Why |
+|---|---|---|
+| `:Employee` | granted | the grant names `:Employee` and matches the node |
+| `:Employee:Manager` | denied | nothing grants `:Manager` |
+| `:Employee:Intern` | granted | the deny names only `:Employee` on this node, and the grant covers it |
+| `:Manager` | denied | the grant doesn't match the node |
 
 Weak and strong denies combine as follows:
 
-- **A grant of the same thing overrides a weak deny.** The grant comes from
-  another of the user's roles, or from the user. One role can't hold both,
-  because a grant replaces the role's deny of the same thing, and a deny
-  replaces its grant. On a database the user can access only through a role,
-  the user's own privileges don't count, so they don't override a role's weak
-  deny of a privilege there.
-- **A strong deny always wins.** If any of the user's roles, or the user,
-  strongly denies something, no grant or weak deny elsewhere changes that.
+- **The grant must come from another source.** That's another of the user's
+  roles, or the user. A role never overrides its own weak deny. A role that
+  denies the permission on any rule matching the node doesn't override another
+  role's weak deny there.
+- **On a database the user reaches only through a role, the user's own
+  privileges don't count.** They don't override a role's weak deny of a
+  privilege there. The user's label, edge-type and property permissions still
+  count.
+- **An overridden weak deny steps aside rather than granting.** The rule is then
+  decided by what remains, so an overridden weak deny on `{salary}` falls
+  through to the rule's `{*}` entry, and a strong `{*}` deny there still denies.
+- **A strong deny wins over a grant of the same thing.** No grant or weak deny
+  elsewhere changes that.
 - **Running a deny again on the same role replaces its strength.** `WEAK DENY`
   followed by `DENY` on one role leaves a strong deny.
 - **`REVOKE` removes a deny of either strength.**
@@ -479,13 +510,18 @@ Weak and strong denies combine as follows:
 `DENY DATABASE`, and `DENY IMPERSONATE_USER` with a list of users, take no
 strength and are always absolute.
 
+Memgraph doesn't report a weak deny that nothing overrides: the user doesn't see
+the node, or gets `NULL` for the property. To keep overrides easy to follow,
+put each one in a small role of its own, such as `salary_reader` with
+`GRANT READ {salary} ON NODES CONTAINING LABELS :Employee`, and give that role
+to whoever needs it alongside their main role.
+
 <Callout type="warning">
 In a [replication](/database-management/clustering/replication) cluster,
-upgrade every instance to Memgraph 3.15 before you run `WEAK DENY`. A
-Memgraph 3.14 REPLICA rejects users and roles that have a weak deny, so system
-replication to it fails until it's upgraded. An earlier REPLICA enforces a weak
-deny as strong, and if it writes the user or role back, the deny stays strong after the upgrade until you run
-the `WEAK DENY` again.
+upgrade every REPLICA to Memgraph 3.15 before the MAIN. A Memgraph 3.14 REPLICA
+rejects every user and role that a 3.15 MAIN sends, so system replication to it
+fails until it's upgraded. An earlier REPLICA enforces a weak deny as strong,
+so run `WEAK DENY` only once every instance runs 3.15.
 </Callout>
 
 #### Revoke privileges
@@ -707,8 +743,9 @@ GRANT READ ON NODES CONTAINING LABELS * TO charlie;
 ```
 
 To explicitly deny access to a node, use `DENY`. A deny rule overrides any
-grants for the same label specification, regardless of role configuration,
-unless it's a [weak deny](#make-a-deny-overridable).
+grants for the same label specification, regardless of role configuration. A
+[weak deny](#make-a-deny-overridable) is the exception: a grant on another rule
+can override it.
 
 ```cypher
 DENY * ON NODES CONTAINING LABELS :User, :Person TO charlie;
@@ -838,9 +875,9 @@ the user has that permission
 - If any role or the user denies a permission on a label specification, the user
 is denied that access, overriding any grants
 - A [weak deny](#make-a-deny-overridable) is the exception: a grant of the same
-permission on the same label specification, with the same labels and matching
-mode, overrides it
-- Each label specification is evaluated independently based on its label list
+permission from another role, or from the user, on a rule that matches the node
+and names the denied label, overrides it
+- Each label specification is matched independently based on its label list
 and matching mode
 
 For example, if a user has Role A granting `READ` on `:Item` and Role B granting
@@ -856,8 +893,8 @@ applied and their permissions are combined:
 - The effective permissions for a node are the union (OR) of all grants from
 matching rules
 - If any matching rule has a deny, it overrides all grants for the affected
-permissions. This holds for a weak deny too: only a grant on the same label
-specification overrides it
+permissions, unless it's a [weak deny](#make-a-deny-overridable) that a grant
+from another role, or from the user, overrides
 - Rules are matched based on their label specification and matching mode
 
 For example, given the following rules:
@@ -966,7 +1003,8 @@ property-based permissions) for the user or role in the specified database
 context.
 
 A grant, a strong deny and a weak deny on the same label, edge type or property
-each get their own row, even when one of them wins.
+each get their own row, even when one of them wins. Privileges such as `CREATE`
+keep one row each, showing the result.
 
 **Note**:
 - For **users**: In multi-tenant environments, you must specify the database
@@ -1163,7 +1201,8 @@ permission
 - If any role or the user denies a property permission, the user is denied
 that access, overriding any grants
 - A [weak deny](#make-a-deny-overridable) is the exception: a grant of the same
-permission on the same property and label specification overrides it
+permission from another role, or from the user, that names the property on a
+rule that matches the node, overrides it
 
 For example, if a user has Role A granting `READ {salary}` on `:Employee` and
 Role B denying `READ {salary}` on `:Employee`, the deny takes precedence and the
@@ -1191,10 +1230,10 @@ CREATE (:Employee {name: 'Alice', salary: 9999});
 ```
 
 When `eve` runs `MATCH (e:Employee) RETURN e.name, e.salary;`, the result is
-`Alice` and `NULL`. `frank` gets `Alice` and `9999`, because `hr` grants `READ {salary}`
-on the same label specification. The grant must name the property on the same
-label specification: a `{*}` grant, or a `{salary}` grant on `:Employee,
-:Contractor`, doesn't override the weak deny.
+`Alice` and `NULL`. `frank` gets `Alice` and `9999`, because `hr` grants
+`READ {salary}` on a rule that matches the node. The grant must name the
+property: a `{*}` grant doesn't override the weak deny. A `{salary}` grant on
+`:Employee, :Contractor` does, because that rule matches every `:Employee` node.
 
 Global property permissions (granted on `{*}`) act as a per-property fallback.
 For each property access check, the resolution order is:
