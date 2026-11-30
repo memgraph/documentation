@@ -89,11 +89,6 @@ const TOOLS = [
     href: "/database/memgraph-lab",
   },
   {
-    title: "MAGE",
-    text: "Graph algorithms and query modules: PageRank, community detection, paths and more.",
-    href: "/database/advanced-algorithms",
-  },
-  {
     title: "Memgraph Agent",
     text: "AI terminal assistant that queries, imports data into and troubleshoots Memgraph.",
     href: "/database/memgraph-agent",
@@ -190,7 +185,7 @@ export default function DocsHome() {
         {/* Tools */}
         <section className="pb-20">
           <SectionTitle eyebrow="Tools" title="Work with Memgraph your way" />
-          <div className="grid gap-4 sm:grid-cols-3">
+          <div className="grid gap-4 sm:grid-cols-2">
             {TOOLS.map((t) => (
               <NextLink
                 key={t.href}
