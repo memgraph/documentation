@@ -580,12 +580,21 @@ overhead is linear to the number of updates queries performed. These updates
 during query execution are called [`Delta`
 objects](/fundamentals/storage-memory-usage#in-memory-transactional-storage-mode-default). 
 
-The number of created `Delta` objects grows during the execution and it can't
-grow more than the available RAM. That's why `Delta` objects are temporary and
-deleted during garbage collection at the end of transaction. There is always a
-thread allocated in Memgraph for garbage collection (GC) that cleans temporary
-allocated space during query execution. Still, sometimes the `Delta` objects are
-accumulating faster than GC cleans them up.  
+The number of created `Delta` objects grows during the execution. They count
+toward the instance memory limit, `--memory-limit`, which defaults to 90% of
+physical RAM (all of it when swap is enabled). A write that would exceed the
+limit fails with a transient `Memory limit exceeded!` error, and its changes are
+rolled back.
+
+That's why `Delta` objects are temporary. A
+transaction's `Delta` objects are freed when it commits if no other transaction
+is open at that moment and none started while it was open. Otherwise, the
+garbage collector (GC) frees them on its next run (every 30 seconds by default,
+set by `--storage-gc-cycle-sec`) or when you run `FREE MEMORY`.
+
+A transaction that started before a write keeps that write's `Delta` objects in
+memory while it is open, even through `FREE MEMORY`. The next GC run or `FREE
+MEMORY` after it ends frees them. Still, sometimes the `Delta` objects are accumulating faster than GC cleans them up.
 
 Let's see that on an example. The following query deletes all data in the database:
 
@@ -593,10 +602,17 @@ Let's see that on an example. The following query deletes all data in the databa
 MATCH (n) DETACH DELETE n;
 ```
 
-The amount of created `Delta` overhead is the total number of nodes and
-relationships in the graph. Every `Delta` object is around 56 bytes in size. For
-a dataset of 40 million entities, it adds up to 2.24GB, which is significant. In
-practice, memory spike happens when the number of allocated `Delta` objects is
+Every `Delta` object is 56 bytes in size, and a write creates one or more of
+them for each node or relationship it changes. A `DETACH DELETE` creates one for
+each deleted node, whatever its labels and properties. Each deleted relationship
+gets one on each of its nodes, plus one for the relationship itself when
+`--storage-properties-on-edges` is `true`.
+
+The memory held per retained `Delta` object, allocator overhead included, was
+measured at about 70 to 355 bytes for creates and updates. For a query that changes millions of nodes and
+relationships, it adds up to a significant amount of memory.
+
+In practice, memory spike happens when the number of allocated `Delta` objects is
 in the magnitude of millions. It would be expected that the memory goes back to
 previous state when updates are done or that is goes down if deletes were
 performed. 

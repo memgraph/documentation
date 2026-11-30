@@ -925,7 +925,7 @@ The global fields in `SHOW STORAGE INFO` and the per-database fields in
 ```text
 Per-database memory tracking flow (SHOW STORAGE INFO ON DATABASE columns)
 tenant_memory_tracked ──────────────────────── total per-database
-├── graph_memory_tracked       (vertices, edges, properties)
+├── graph_memory_tracked       (vertices, edges, properties, label and label-property indexes)
 ├── query_memory_tracked       (query runtime, not storage)
 └── vector_index_memory_tracked (vector indices)
 
@@ -934,10 +934,10 @@ Per-database fields also include:
   tenant_memory_limit          cap from tenant profile, or "unlimited"
 
 Global relationship:
-  graph_memory_tracked       (per-DB)  ──┐
-  query_memory_tracked        (per-DB)  ──┴▶  query+graph_memory_tracked (global)
-                               (the global graph arena tracks all default-new
-                               allocations — both graph data and query heap)
+  query+graph_memory_tracked (global)   every database's graph_memory_tracked, plus
+                               memory committed outside the database arenas,
+                               including query memory; not the sum of
+                               graph_memory_tracked and query_memory_tracked
   vector_index_memory_tracked (per-DB)  ──sum──▶  vector_index_memory_tracked (global)
 ```
 
@@ -949,6 +949,10 @@ are counted in `graph_memory_tracked`). This is different from the
 `QUERY MEMORY LIMIT` clause, which caps both runtime and storage allocations
 together.
 </Callout>
+
+`graph_memory_tracked` counts the memory pages the allocator has committed for the database.
+Deleting data and running `FREE MEMORY` can lower it by less than the data cost, because pages that
+still hold other data stay committed.
 
 Per-database memory limits are enforced via
 [tenant profiles](/database-management/tenant-profiles). When a limit is hit,
@@ -964,14 +968,16 @@ Here are several tips how you can reduce memory usage and increase scalability:
    ON :Label(property);`
 3. If you don't have properties on relationships, disable them in the
    [configuration file](/database-management/configuration#storage) by setting the
-   `--storage-properties-on-edges` flag to `false`. This can significantly reduce
-   memory usage because effectively `Edge` objects will not be created, and all
-   information will be inlined under `Vertex` objects. You can disable
+   `--storage-properties-on-edges` flag to `false`. Memgraph then creates no
+   `Edge` object for a relationship, which saves about 58B or more per
+   relationship. Setting a relationship property fails with the error
+   `Can't set property because properties on edges are disabled.` You can disable
    properties on relationships with a non-empty database, if the relationships
    are without properties.
 4. If you do need properties on relationships, enable [lightweight
    edges](#lightweight-edges) by setting the `--storage-light-edge` flag to
-   `true` to save roughly **24B per edge**.
+   `true`. In a test graph where every node had one relationship each way,
+   that saved about **27B per relationship**.
 5. [Inspect query plans](/querying/best-practices#profiling-queries)
    and optimize them
 
@@ -979,13 +985,14 @@ Here are several tips how you can reduce memory usage and increase scalability:
 
 When you need [properties on
 relationships](/data-modeling/graph-data-model), each relationship is stored as
-an `Edge` object inside a dedicated edge `SkipList`. That container adds roughly
-**24B of overhead per edge** on top of the `Edge` object itself (see the
+an `Edge` object inside a dedicated edge `SkipList`. That container adds
+**24B of overhead per relationship** on average, before allocator rounding, on top of the `Edge` object itself (see the
 `Edge` memory layout section above).
 
 Lightweight edges remove that dedicated container and pool-allocate the `Edge`
-objects directly, saving **~24B per edge** without changing the `Edge` object or
-its `Delta`. To enable them, start Memgraph with:
+objects directly without changing the `Edge` object or its `Delta`. In a test
+graph where every node had one relationship each way, that saved about **27B**
+per relationship. To enable them, start Memgraph with:
 
 ```
 --storage-light-edge=true
@@ -1026,7 +1033,9 @@ same data either way.
 #### Property compression
 
 Another way to reduce memory usage is through property compression. This feature compresses the entire `PropertyStore` object, meaning it compresses all compressible properties in the database. 
-When property store compression is enabled, it checks if the `PropertyStore` of a vertex can be compressed, and if it can, it compresses it using the well-known compression library `zlib`. 
+When property store compression is enabled, Memgraph compresses the `PropertyStore` of a node or relationship using the well-known compression library `zlib`.
+It keeps the compressed form only if it is smaller.
+Properties stored inside the object itself (11B or less in total) are not compressed. 
 
 To enable compression, set the `--storage-property-store-compression-enabled` flag to `true`. The default value of this flag is `false`. 
 
@@ -1083,7 +1092,7 @@ If exact round-trip fidelity is required, set the resolution before loading data
 Memgraph has a garbage collector that deallocates unused objects, thus freeing
 the memory. The rate of the garbage collection in seconds can be specified in
 the [configuration file](/database-management/configuration#storage) by setting the
-`--storage-gc-cycle-sec`.
+`--storage-gc-cycle-sec` (default `30`, from `1` to `86400`).
 
 You can free up memory by using the following query:
 
@@ -1092,7 +1101,9 @@ FREE MEMORY;
 ```
 
 This query tries to clean up as much unused memory as possible without affecting
-currently running transactions.
+currently running transactions. An open transaction keeps the `Delta` objects
+of writes committed after it began, even through `FREE MEMORY` (see
+[The calculation in detail](#the-calculation-in-detail)).
 
 ## Virtual memory
 
