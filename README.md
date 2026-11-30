@@ -49,7 +49,8 @@ python3 scripts/check-examples.py --base origin/main
   takes about a second.
 - `check-examples.py` runs the Cypher examples on the pages you changed on
   Memgraph in Docker, and checks the procedure, function and flag names they
-  use. It needs Docker.
+  use. It needs Docker. With `--content <folder>` it checks pages outside
+  `pages/`: the blog in `memgraph/worldwideweb` runs it on its posts this way.
 
 After a deploy, `python3 scripts/check-agent-access.py` checks that AI agents
 can reach and read the published docs: `llms.txt`, `robots.txt`, markdown
