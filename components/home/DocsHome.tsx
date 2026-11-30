@@ -2,7 +2,7 @@ import NextLink from "next/link";
 import type { ReactNode } from "react";
 
 // Product tabs preview: the docs home at /docs. One hero, one card per product,
-// popular starting points, the tools around the database, and where to get help.
+// the tools around the database, and where to get help.
 
 type Product = {
   name: string;
@@ -82,21 +82,22 @@ const PRODUCTS: Product[] = [
   },
 ];
 
-const POPULAR = [
-  { title: "Install Memgraph", text: "Docker, Linux packages or the cloud.", href: "/database/getting-started/install-memgraph" },
-  { title: "Connect your AI assistant", text: "Agent Skills and the docs MCP server.", href: "/database/getting-started/coding-with-ai" },
-  { title: "GraphRAG", text: "Retrieve context by traversing a knowledge graph.", href: "/database/ai-ecosystem/graph-rag" },
-  { title: "AI memory", text: "Give agents memory that persists and connects.", href: "/database/ai-ecosystem/ai-memory" },
-  { title: "Graph algorithms", text: "PageRank, communities, paths and more.", href: "/database/advanced-algorithms" },
-  { title: "Migrate from Neo4j", text: "Move your data and queries over.", href: "/database/data-migration/migrate-from-neo4j" },
-];
-
 const TOOLS = [
-  { title: "Memgraph Lab", href: "/database/memgraph-lab" },
-  { title: "mgconsole", href: "/database/getting-started/cli" },
-  { title: "Memgraph Agent", href: "/database/memgraph-agent" },
-  { title: "Client libraries", href: "/database/client-libraries" },
-  { title: "Docs MCP server", href: "/database/getting-started/coding-with-ai/docs-mcp" },
+  {
+    title: "Memgraph Lab",
+    text: "Visual interface to write queries, explore graphs and style results.",
+    href: "/database/memgraph-lab",
+  },
+  {
+    title: "MAGE",
+    text: "Graph algorithms and query modules: PageRank, community detection, paths and more.",
+    href: "/database/advanced-algorithms",
+  },
+  {
+    title: "Memgraph Agent",
+    text: "AI terminal assistant that queries, imports data into and troubleshoots Memgraph.",
+    href: "/database/memgraph-agent",
+  },
 ];
 
 const Arrow = () => (
@@ -138,20 +139,6 @@ export default function DocsHome() {
             Guides, references and release notes for the Memgraph graph database, Memgraph Zero and
             Memgraph Lore.
           </p>
-          <div className="mt-10 flex flex-wrap items-center justify-center gap-4">
-            <NextLink
-              href="/database/getting-started"
-              className="group inline-flex items-center gap-2 rounded-full bg-gradient-to-r from-[#FB6E00] via-[#FF0097] to-[#720096] px-6 py-3 text-sm font-semibold text-white shadow-lg shadow-[#FF0097]/25 transition hover:shadow-xl hover:shadow-[#FF0097]/40"
-            >
-              Get started <Arrow />
-            </NextLink>
-            <NextLink
-              href="/database/getting-started/coding-with-ai"
-              className="group inline-flex items-center gap-2 rounded-full border border-neutral-300 bg-white/70 px-6 py-3 text-sm font-semibold text-neutral-800 backdrop-blur transition hover:border-neutral-400 dark:border-white/15 dark:bg-white/5 dark:text-white dark:hover:border-white/30"
-            >
-              Connect your AI assistant <Arrow />
-            </NextLink>
-          </div>
         </section>
 
         {/* Products */}
@@ -200,37 +187,21 @@ export default function DocsHome() {
           </div>
         </section>
 
-        {/* Popular */}
-        <section className="pb-20">
-          <SectionTitle eyebrow="Start here" title="Popular starting points" />
-          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            {POPULAR.map((item) => (
-              <NextLink
-                key={item.href}
-                href={item.href}
-                className="group flex items-start justify-between gap-4 rounded-xl border border-neutral-200 bg-white/60 p-5 backdrop-blur transition hover:-translate-y-0.5 hover:border-[#FB6E00]/60 hover:shadow-lg hover:shadow-[#FB6E00]/10 dark:border-white/10 dark:bg-white/[0.03] dark:hover:border-[#FB6E00]/60"
-              >
-                <span>
-                  <span className="block font-semibold text-neutral-900 dark:text-white">{item.title}</span>
-                  <span className="mt-1 block text-sm text-neutral-600 dark:text-neutral-400">{item.text}</span>
-                </span>
-                <span className="mt-1 text-neutral-400 group-hover:text-[#FB6E00]"><Arrow /></span>
-              </NextLink>
-            ))}
-          </div>
-        </section>
-
         {/* Tools */}
         <section className="pb-20">
           <SectionTitle eyebrow="Tools" title="Work with Memgraph your way" />
-          <div className="flex flex-wrap gap-3">
+          <div className="grid gap-4 sm:grid-cols-3">
             {TOOLS.map((t) => (
               <NextLink
                 key={t.href}
                 href={t.href}
-                className="rounded-full border border-neutral-200 bg-white/60 px-5 py-2.5 text-sm font-medium text-neutral-800 transition hover:border-[#720096]/50 hover:bg-[#720096]/5 dark:border-white/10 dark:bg-white/[0.03] dark:text-neutral-200 dark:hover:border-[#c084fc]/50 dark:hover:bg-[#720096]/20"
+                className="group flex items-start justify-between gap-4 rounded-xl border border-neutral-200 bg-white/60 p-5 transition hover:-translate-y-0.5 hover:border-[#FB6E00]/60 dark:border-white/10 dark:bg-white/[0.03] dark:hover:border-[#FB6E00]/60"
               >
-                {t.title}
+                <span>
+                  <span className="block font-semibold text-neutral-900 dark:text-white">{t.title}</span>
+                  <span className="mt-1 block text-sm text-neutral-600 dark:text-neutral-400">{t.text}</span>
+                </span>
+                <span className="mt-1 text-neutral-400 group-hover:text-[#FB6E00]"><Arrow /></span>
               </NextLink>
             ))}
           </div>
@@ -241,27 +212,27 @@ export default function DocsHome() {
           <div className="relative overflow-hidden rounded-2xl bg-gradient-to-r from-[#FB6E00] via-[#FF0097] to-[#720096] p-px">
             <div className="flex flex-col items-start justify-between gap-6 rounded-2xl bg-white px-8 py-8 dark:bg-[#18181b] sm:flex-row sm:items-center">
               <div>
-                <h2 className="text-xl font-bold text-neutral-900 dark:text-white">Stuck? Ask the community.</h2>
+                <h2 className="text-xl font-bold text-neutral-900 dark:text-white">Stuck or found a bug?</h2>
                 <p className="mt-1 text-sm text-neutral-600 dark:text-neutral-400">
-                  Ask Memgraph engineers and other users on Discord, or report a bug on GitHub.
+                  Open an issue on GitHub, or ask Memgraph engineers and other users on Discord.
                 </p>
               </div>
               <div className="flex gap-3">
                 <a
-                  href="https://discord.gg/memgraph"
+                  href="https://github.com/memgraph/memgraph/issues"
                   target="_blank"
                   rel="noopener noreferrer"
                   className="group inline-flex items-center gap-2 rounded-full bg-neutral-900 px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-neutral-700 dark:bg-white dark:text-neutral-900 dark:hover:bg-neutral-200"
                 >
-                  Join Discord <Arrow />
+                  Open an issue <Arrow />
                 </a>
                 <a
-                  href="https://github.com/memgraph/memgraph/issues"
+                  href="https://discord.gg/memgraph"
                   target="_blank"
                   rel="noopener noreferrer"
                   className="inline-flex items-center rounded-full border border-neutral-300 px-5 py-2.5 text-sm font-semibold text-neutral-800 transition hover:border-neutral-500 dark:border-white/20 dark:text-white dark:hover:border-white/40"
                 >
-                  Open an issue
+                  Ask on Discord
                 </a>
               </div>
             </div>
