@@ -46,10 +46,74 @@ guide.
 
 ## 🚀 Latest release
 
-### Memgraph v3.15.0 - December 2nd, 2026
+### Memgraph v3.15.0 - December 9th, 2026
 
 {<h4 className="custom-header">⚠️ Breaking changes</h4>}
 
+- A single lambda after `*KSHORTEST` is now the weight lambda, not a filter.
+  [K shortest paths filter](/advanced-algorithms/deep-path-traversal#k-shortest-paths-filter)
+  [#4861](https://github.com/memgraph/memgraph/pull/4861)
+  - Before: `*KSHORTEST (r, n | <filter>)` limited the search to the
+    relationships and nodes the filter allowed.
+  - Now: the same query raises an error that says to put the weight lambda
+    first.
+  - What to do: rewrite the filter as `(r, n | 1) (r, n | <filter>)`.
+- Values set with `SET DATABASE SETTING` no longer survive a restart, except
+  the license and AWS settings.
+  [Change configuration during runtime](/database-management/configuration#change-configuration-during-runtime)
+  [#5013](https://github.com/memgraph/memgraph/pull/5013)
+  - Before: most run-time settings were stored and applied again at every
+    start, unless their flag was set.
+  - Now: each of these settings takes the value of its flag, or the flag's
+    default, at every start, and the first start after upgrading applies a
+    stored value only once.
+  - What to do: before the second restart after upgrading, set the matching
+    flag for every value to keep.
+- Promotion to MAIN no longer resumes a stopped TTL, so TTL can stay stopped
+  after upgrading until `ENABLE TTL` runs again.
+  [Time to live configuration](/querying/time-to-live#configuration)
+  [#5073](https://github.com/memgraph/memgraph/pull/5073)
+  - Before: every promotion to MAIN, after a failover or a restart, resumed
+    TTL.
+  - Now: promotion resumes TTL only where it was running, but a snapshot from
+    an earlier version can record a running TTL as stopped, so after
+    upgrading expired nodes can stop being deleted.
+  - What to do: once every instance runs the new version, run `ENABLE TTL;`
+    on MAIN in each database where TTL should run (after `USE DATABASE` for
+    one other than `memgraph`), which resumes it with its earlier
+    configuration.
+- `{*}` in a property privilege no longer removes the grants and denies on
+  named properties in the same rule.
+  [Wildcard and named properties in one rule](/database-management/authentication-and-authorization/role-based-access-control#wildcard-and-named-properties-in-one-rule)
+  [#5160](https://github.com/memgraph/memgraph/pull/5160)
+  - Before: a `GRANT`, `DENY` or `REVOKE` on `{*}` also removed the named
+    grants or denies in the rule.
+  - Now: `{*}` applies to a property only for the privileges it has no grant
+    or deny of its own for.
+  - What to do: remove a named grant or deny by naming the property, and check
+    scripts that relied on a `{*}` statement to clear named properties.
+- The name `memgraph_internal` is reserved for the new internal system user,
+  in any letter case, even when `--system-user-internal-hash-file` isn't set.
+  [Reserved name](/database-management/authentication-and-authorization/users#reserved-name)
+  [Upgrade guide](/database-management/upgrades/specific-versions#v315---reserved-memgraph_internal-name)
+  [#5170](https://github.com/memgraph/memgraph/pull/5170)
+  - Before: `memgraph_internal` was an ordinary name for a user, a role, or an
+    LDAP or SSO user or group.
+  - Now: Memgraph refuses to create it or to log in an LDAP or SSO user that
+    returns it, and one stored before the upgrade still works but stops
+    Memgraph from starting when `--system-user-internal-hash-file` is set.
+  - What to do: before upgrading, rename `memgraph_internal` users and roles
+    on MAIN and in the identity provider, and change scripts that create the
+    name.
+- An unquoted `true` or `false` used as a name keeps the spelling you wrote.
+  [#5187](https://github.com/memgraph/memgraph/pull/5187)
+  - Before: an unquoted `false` used as a map key, property, label,
+    relationship type or variable was read as `true`, so `RETURN {false: 1}`
+    returned `{true: 1}`.
+  - Now: it stays `false`. `RETURN false` still returns the boolean.
+  - What to do: names stored as `true` this way aren't renamed. Before
+    upgrading, check your data, `SHOW TRIGGERS`, `SHOW USERS` and `SHOW ROLES`
+    for names you wrote as unquoted `false`.
 - `link_prediction` saves and loads only model weights.
   [`load_model()`](/advanced-algorithms/available-algorithms/gnn_link_prediction#load_model)
   [#5299](https://github.com/memgraph/memgraph/pull/5299)
@@ -58,6 +122,14 @@ guide.
   - Now: it loads only weights, so models saved by earlier versions can't be
     loaded.
   - What to do: train saved models again.
+- Database names have rules.
+  [#5336](https://github.com/memgraph/memgraph/pull/5336)
+  - Before: `CREATE DATABASE` and `RENAME DATABASE` accepted any name,
+    including an empty one or one with a newline.
+  - Now: they refuse a name that is empty, longer than 63 bytes, contains a
+    control character, or starts or ends with a space.
+  - What to do: change scripts that create such names. Existing databases
+    with such a name still load and can be renamed or dropped.
 
 {<h4 className="custom-header">
 ✨ New features</h4>}
@@ -71,11 +143,36 @@ guide.
   between 1 and 86400, so `0`, which used to turn the check off, fails startup.
   [ASYNC replication mode](/database-management/clustering/replication/how-replication-works#async-replication-mode)
   [#4694](https://github.com/memgraph/memgraph/pull/4694)
+- `*KSHORTEST` takes a weight lambda and an optional total weight variable, as
+  in `*KSHORTEST (r, n | r.weight) total_weight`, and returns paths cheapest
+  first, then by fewest hops.
+  [K shortest paths](/advanced-algorithms/deep-path-traversal#order-paths-by-weight)
+  [#4861](https://github.com/memgraph/memgraph/pull/4861)
+- The internal system user, `memgraph_internal`, lets automation such as the
+  Kubernetes operator log in on data instances and coordinators, enabled with
+  `--system-user-internal-hash-file`. `CREATE USER` and `SET PASSWORD` accept
+  pre-hashed pbkdf2-sha256 passwords, also with `--fips-mode`, which used to
+  reject every pre-hashed password. With `--fips-mode`, an instance without a
+  valid license starts instead of refusing to, and accepts only the queries
+  that show or set the license, also when the license expires while it runs.
+  [Internal system user](/database-management/authentication-and-authorization/users#internal-system-user)
+  [#5170](https://github.com/memgraph/memgraph/pull/5170)
+- `DENY DATABASE <name> TO <user_or_role>` matches the other `DENY`
+  statements. `DENY DATABASE ... FROM` still works, but is deprecated, returns
+  a `DeprecatedQuery` warning and stops working in 3.16 at the earliest.
+  [Cypher queries for multi-tenancy](/database-management/multi-tenancy#cypher-queries-for-multi-tenancy)
+  [#5178](https://github.com/memgraph/memgraph/pull/5178)
 - `cross_database.s3()` takes an optional `bucket_owner` key in its `config`
   map, a 12-digit AWS account ID. When it's set, the read fails if the bucket
   belongs to another account.
   [`s3()`](/advanced-algorithms/available-algorithms/cross_database#s3)
   [#5293](https://github.com/memgraph/memgraph/pull/5293)
+- Latency histograms have five more buckets, up to one hour, so slow
+  operations such as snapshot creation, recovery and long queries report
+  real percentiles instead of `+Inf` in Prometheus or `inf` in
+  `SHOW METRICS INFO`. Metric names and the existing bucket bounds don't
+  change.
+  [#5474](https://github.com/memgraph/memgraph/pull/5474)
 
 {<h4 className="custom-header">🐞 Bug fixes</h4>}
 
@@ -83,6 +180,19 @@ guide.
   aggregate vector-indexed embeddings stay within the memory limit instead of
   failing well below it.
   [#4780](https://github.com/memgraph/memgraph/pull/4780)
+- `*KSHORTEST` no longer returns a path that ends at a node the user has no
+  label permission to read.
+  [#4860](https://github.com/memgraph/memgraph/pull/4860)
+- `--query-execution-timeout-sec` and `query.timeout` accept only values from
+  0 (no limit) to 1000000000, so a larger value no longer makes every slow
+  query time out at once. Memgraph refuses to start with an out-of-range flag.
+  [#5013](https://github.com/memgraph/memgraph/pull/5013)
+- A running TTL keeps running after a restart.
+  [#5073](https://github.com/memgraph/memgraph/pull/5073)
+- `*KSHORTEST` under `USING HOPS LIMIT` returns only the paths it has proven to
+  be the shortest, instead of sometimes returning a longer path in place of a
+  shorter one.
+  [#5116](https://github.com/memgraph/memgraph/pull/5116)
 - A write that hits a memory limit while changing nodes covered by a point
   index fails with "Memory limit exceeded", and the instance keeps running.
   [#5140](https://github.com/memgraph/memgraph/pull/5140)
@@ -97,6 +207,10 @@ guide.
 - A query that pairs one pattern with another whose own variables are
   compared to each other returns the matching rows instead of an empty result.
   [#5169](https://github.com/memgraph/memgraph/pull/5169)
+- `CREATE USER` and `SET PASSWORD` refuse a password that starts with a hash
+  prefix such as `bcrypt:` but isn't a valid hash, instead of storing it as a
+  plaintext password.
+  [#5170](https://github.com/memgraph/memgraph/pull/5170)
 - A map literal that reads two or more properties of the same variable
   returns each node's own properties instead of repeating the first node's.
   [#5181](https://github.com/memgraph/memgraph/pull/5181)
@@ -105,6 +219,11 @@ guide.
   built-in defaults, so every instance in a cluster needs the same
   per-database flags.
   [#5192](https://github.com/memgraph/memgraph/pull/5192)
+- A replica no longer deletes its users, roles and databases when MAIN's
+  license becomes invalid.
+  [#5195](https://github.com/memgraph/memgraph/pull/5195)
+- Time-to-live no longer deletes data while the license is invalid.
+  [#5205](https://github.com/memgraph/memgraph/pull/5205)
 - The metrics endpoints, in both JSON and OpenMetrics format, serve metrics
   only with a valid Enterprise license, as they did before Memgraph 3.11.
   [#5207](https://github.com/memgraph/memgraph/pull/5207)
@@ -120,12 +239,23 @@ guide.
   `SET n += {...}` and `SET n = {...}` on nodes apply
   `--storage-delta-on-identical-property-update` instead of its inverse.
   [#5229](https://github.com/memgraph/memgraph/pull/5229)
+- Invalid query input, such as `duration('PXYZ')`, is reported to Bolt
+  clients as a `ClientError`, so drivers no longer retry it.
+  [#5231](https://github.com/memgraph/memgraph/pull/5231)
+- A `USING HOPS LIMIT` query no longer crashes Memgraph when another
+  transaction changes the relationships of a node it reads.
+  [#5248](https://github.com/memgraph/memgraph/pull/5248)
 - Datetimes in the hour that daylight saving time skips or repeats convert
   instead of raising an error, cron schedules no longer run back to back
   through the repeated hour, and a scheduled task that fails is tried again at
   its next run instead of stopping Memgraph. A zoned datetime keeps the
   timezone it names.
   [#5298](https://github.com/memgraph/memgraph/pull/5298)
+- Profile limits apply to users whose names contain uppercase letters. If
+  older data assigns a user to several profiles under different spellings,
+  choose one with `SET PROFILE FOR <user> TO <profile>` before a rolling
+  upgrade.
+  [#5305](https://github.com/memgraph/memgraph/pull/5305)
 - A SYNC replica that replicated a transaction successfully is no longer
   marked as behind right after it.
   [#5307](https://github.com/memgraph/memgraph/pull/5307)
@@ -133,9 +263,37 @@ guide.
   Memgraph 3.13, fail with an error that points to `COORDINATOR_READ` and
   `COORDINATOR_WRITE` instead of a generic parse error.
   [#5327](https://github.com/memgraph/memgraph/pull/5327)
+- `DUMP DATABASE` writes floats so that importing the dump restores the same
+  values, including large, integral and non-finite ones.
+  [#5334](https://github.com/memgraph/memgraph/pull/5334)
+- An index scan no longer misses a node or relationship when another
+  transaction writes the same value to its indexed property while the scan is
+  running, and a unique constraint no longer accepts a duplicate value after
+  garbage collection.
+  [#5343](https://github.com/memgraph/memgraph/pull/5343)
+- Reaching the memory limit while Memgraph reads or writes its internal stores
+  (users and roles, settings, server-side parameters, triggers and streams) no
+  longer hangs later writes to that store or crashes Memgraph.
+  [#5368](https://github.com/memgraph/memgraph/pull/5368)
+- After an S3 query (`LOAD CSV` or `LOAD PARQUET` from `s3://`) fails on the
+  memory limit, later S3 queries no longer crash Memgraph.
+  [#5372](https://github.com/memgraph/memgraph/pull/5372)
+- With an edge index, a pattern whose end node is already bound, or a
+  self-loop such as `MATCH (n)-[:T]->(n)`, no longer returns relationships
+  that don't touch that node.
+  [#5406](https://github.com/memgraph/memgraph/pull/5406)
+- `propertySize()` on a relationship no longer hangs while another
+  transaction writes that relationship.
+  [#5413](https://github.com/memgraph/memgraph/pull/5413)
+- Creating a text index that names the same property twice now raises an
+  error; before, the property was indexed as missing.
+  [#5415](https://github.com/memgraph/memgraph/pull/5415)
 
 {<h4 className="custom-header">🛠️ Improvements</h4>}
 
+- `*KSHORTEST` path expansion uses less memory and runs faster when it returns
+  many paths, most of all with a large `|k`.
+  [#5121](https://github.com/memgraph/memgraph/pull/5121)
 - Traversing the relationships of a node with a very high degree (a
   supernode) uses much less memory while the query runs. Results are
   unchanged, including the order relationships come back in.
@@ -144,12 +302,22 @@ guide.
   relationship reads them in one pass over its properties instead of one pass
   per property. `--query-cache-properties=false` turns this off.
   [#5155](https://github.com/memgraph/memgraph/pull/5155)
+- `*KSHORTEST` path expansion runs faster, most of all with a weight lambda or a
+  large `|k`.
+  [#5159](https://github.com/memgraph/memgraph/pull/5159)
 - A `RETURN` or `WITH` that sorts and limits evaluates its projected
   expressions only for the rows it returns, so a costly expression no longer
   runs for rows the `LIMIT` discards. Building a string with `reduce` no
   longer slows down sharply as the list grows. An expression that would fail
   only on a row that `SKIP` or `LIMIT` discards no longer raises an error.
   [#5161](https://github.com/memgraph/memgraph/pull/5161)
+- When no license is valid, `SHOW LICENSE INFO` says why each license source
+  was rejected, instead of "You have not provided any license!". Memgraph logs
+  a lost or rejected license once as an error instead of repeating warnings,
+  and warns once a day in the last 30 days before the license expires.
+  [License information](/database-management/server-stats#license-information)
+  [License key expiry](/database-management/enabling-memgraph-enterprise#license-key-expiry)
+  [#5194](https://github.com/memgraph/memgraph/pull/5194)
 - A breadth-first expansion from a single source (`*BFS`) runs faster, the
   more so the higher the degree of the nodes it walks through. Results are
   unchanged, including the order relationships come back in.
@@ -160,8 +328,12 @@ guide.
 - A query that a memory limit stops while one of Memgraph's internal hash
   tables grows fails without leaving that table corrupted.
   [#5339](https://github.com/memgraph/memgraph/pull/5339)
+- Under property-level permissions, a query that returns several properties
+  of the same node checks the permissions once per node, not once per
+  property.
+  [#5414](https://github.com/memgraph/memgraph/pull/5414)
 
-### Lab v3.15.0 - December 2nd, 2026
+### Lab v3.15.0 - December 9th, 2026
 
 <LabReleasesClient version="3.15.0" />
 
@@ -577,6 +749,18 @@ guide.
 - Queries that evaluate expressions, including filters, run faster.
   [#5014](https://github.com/memgraph/memgraph/pull/5014)
 
+### Lab v3.14.3 - November 19th, 2026
+
+<LabReleasesClient version="3.14.3" />
+
+### Lab v3.14.2 - November 3rd, 2026
+
+<LabReleasesClient version="3.14.2" />
+
+### Lab v3.14.1 - October 26th, 2026
+
+<LabReleasesClient version="3.14.1" />
+
 ### Lab v3.14.0 - October 21st, 2026
 
 <LabReleasesClient version="3.14.0" />
@@ -597,20 +781,20 @@ guide.
 
 {<h4 className="custom-header">✨ New features</h4>}
 
-- Added experimental, Enterprise-only FIPS 140-3 support: a new 
+- Added experimental, Enterprise-only FIPS 140-3 support: a new
   `memgraph/memgraph:<version>-fips` Docker image bundling the validated OpenSSL
-  FIPS provider, and a `--fips-mode=true` flag that restricts password hashing 
+  FIPS provider, and a `--fips-mode=true` flag that restricts password hashing
   to PBKDF2-SHA256 and TLS to 1.2 or higher.
   [#4664](https://github.com/memgraph/memgraph/pull/4664)
 
 {<h4 className="custom-header">🐞 Bug fixes</h4>}
 
-- Fix stale `MemoryRes` value in `SHOW METRICS INFO`, caused by this metric only 
+- Fix stale `MemoryRes` value in `SHOW METRICS INFO`, caused by this metric only
   being updated when metrics were scraped from the HTTP metrics endpoint.
   [#4793](https://github.com/memgraph/memgraph/pull/4793)
-- Fixed `SHOW METRICS INFO` failing with "Metrics registry has no database with 
-  UUID" on a database that recovered from a snapshot written under a different 
-  UUID, such as a replica recovering from its main. 
+- Fixed `SHOW METRICS INFO` failing with "Metrics registry has no database with
+  UUID" on a database that recovered from a snapshot written under a different
+  UUID, such as a replica recovering from its main.
   [#4805](https://github.com/memgraph/memgraph/pull/4805)
 
 ### Lab v3.13.1 - September 11th, 2026
@@ -738,6 +922,10 @@ guide.
   `1000`; `0` disables it), and each entry also uses less memory.
   [#4334](https://github.com/memgraph/memgraph/pull/4334)
   [#4445](https://github.com/memgraph/memgraph/pull/4445)
+- `SET COORDINATOR SETTING` run on a follower coordinator is now forwarded to
+  the leader. Before, the setting silently didn't change, so enabling
+  `global_read_only` from a follower left the cluster writable.
+  [#4399](https://github.com/memgraph/memgraph/pull/4399)
 - Fixed parallel index scans (`USING PARALLEL EXECUTION`) so a filter that
   evaluates to `null` returns no rows instead of treating the filter as absent
   and returning every matching edge or node.
@@ -1799,7 +1987,7 @@ guide.
   [#3999](https://github.com/memgraph/memgraph/pull/3999)
 - Most third-party build dependencies are now managed through Conan 2 packages,
   making builds more reproducible and the contributor setup easier. See the
-  updated [build-from-source guide](/getting-started/build-memgraph-from-source)
+  updated [build-from-source guide](/getting-started/install-memgraph/build-from-source)
   for changes to the build workflow.
   [#4002](https://github.com/memgraph/memgraph/pull/4002)
 - Additional third-party libraries (gflags, NuRaft, Pulsar client, RocksDB,
