@@ -44,9 +44,7 @@ memory files members put there, and the knowledge graph built from them.
 
 ## Set up spaces as an admin
 
-An admin starts a licensed Memgraph, creates an admin login for Context Graph,
-and declares the members and spaces. Install the `context-graph-spaces` package,
-which has the admin commands:
+The admin commands are in the `context-graph-spaces` package:
 
 ```bash
 pip install context-graph-spaces
@@ -54,10 +52,9 @@ pip install context-graph-spaces
 
 ### Start a spaces server
 
-`compose` prints a Docker Compose file for a spaces server. Its `memgraph`
-service runs Memgraph with MAGE, which recall needs for embeddings, with a
-memory limit below the container's. Its `worker` service is the
-[shared space worker](#run-the-shared-space-worker).
+`compose` prints a Docker Compose file with a `memgraph` service, Memgraph with
+MAGE, and a `worker` service, the
+[shared space worker](#run-the-shared-space-worker):
 
 ```bash
 context-graph-spaces compose --bind 10.0.0.5 --port 7687 --memory-gib 4 > docker-compose.yml
@@ -68,53 +65,45 @@ ENV
 docker compose up -d
 ```
 
-In `.env`, replace `YOUR_LICENSE` with your Memgraph Enterprise license key and
-`YOUR_ORGANIZATION` with the organization name the license was issued to.
-`docker compose` refuses to start without them.
+`YOUR_LICENSE` is your Memgraph Enterprise license key, and
+`YOUR_ORGANIZATION` the organization name it was issued to. `docker compose`
+refuses to start without them.
 
-- **`--bind`** is the host address Memgraph listens on. Use a private network's
-  address, not `0.0.0.0`. The default is `127.0.0.1`.
-- **`--port`** is the Bolt port on the host. The default is `7687`.
-- **`--memory-gib`** is the container's memory, at least 2 GiB. The default is
-  4.
-- **`--spec`** is the spec file's path on the server, for the worker. The
-  default is `./spaces.toml`.
+| Flag | What it sets | Default |
+| --- | --- | --- |
+| `--bind` | The host address Memgraph listens on: a private network's, not `0.0.0.0` | `127.0.0.1` |
+| `--port` | The Bolt port on the host | `7687` |
+| `--memory-gib` | The container's memory, at least 2 GiB | `4` |
+| `--spec` | The spec file's path, for the worker | `./spaces.toml` |
 
-You can also use a Memgraph you run yourself, such as a
-[high availability cluster](/database-management/clustering/high-availability).
-It needs an Enterprise license,
-[multi-tenancy](/database-management/multi-tenancy) and MAGE.
+A Memgraph you run yourself, such as a
+[high availability cluster](/database-management/clustering/high-availability),
+needs an Enterprise license, [multi-tenancy](/database-management/multi-tenancy)
+and MAGE.
 
 ### Create the admin login
 
-Provisioning needs a login with Memgraph's built-in `admin` role, or with the
-privileges it uses granted directly. On a fresh instance with no users, `init`
-creates that login, named `cgadmin` unless you pass `--admin NAME`, and prints
-its password once as an `export` line:
+`plan` and `apply` need a login with Memgraph's `admin` role, or its
+privileges. On an instance with no users, `init` creates one, `cgadmin` or
+`--admin NAME`, and prints its password once:
 
 ```bash
 context-graph-spaces --url bolt://memgraph.example.com:7687 init
 ```
 
-On an instance that already has users, `init` creates nothing. Pass it an
-existing admin with `--user` and `--password`, or `MEMGRAPH_USER` and
-`MEMGRAPH_PASSWORD`, to run its checks. Either way, it then checks that the
-instance can host spaces:
+On an instance with users, pass an existing admin with `--user` and
+`--password`, or `MEMGRAPH_USER` and `MEMGRAPH_PASSWORD`. `init` checks the
+license, the login's privileges on every database and that MAGE's
+`embeddings.text` loads recall's model, reports the memory limit, and exits
+with code 1 if a check fails.
 
-- **Enterprise license:** valid.
-- **Admin privileges:** the login has the `admin` role, or every privilege
-  provisioning uses, on every database.
-- **Embeddings:** MAGE's `embeddings.text` loads the model recall uses. If it
-  can't, `init` says why.
-- **Memory limit:** reported, so you can keep it below the container's limit.
-
-`init` exits with code 1 if a check fails. To make another login an admin, an
-existing admin gives it the role, or grants the privileges directly, replacing
-`LOGIN` with its name:
+To make another login, `LOGIN`, an admin, either give it the role:
 
 ```cypher template
 SET ROLE FOR LOGIN TO admin;
 ```
+
+Or grant the privileges directly:
 
 ```cypher template
 GRANT CONFIG, STATS, AUTH, MULTI_DATABASE_EDIT, MULTI_DATABASE_USE, PROFILE_RESTRICTION,
@@ -122,9 +111,9 @@ GRANT CONFIG, STATS, AUTH, MULTI_DATABASE_EDIT, MULTI_DATABASE_USE, PROFILE_REST
 GRANT DATABASE * TO LOGIN;
 ```
 
-The admin login can't be named `admin`, the built-in role's name, or start with
-`u_`, `space_` or `cg_`, which `apply` manages. If the login lacks a
-privilege, `init`, `plan` and `apply` name it and print these commands.
+The admin login can't be named `admin` or start with `u_`, `space_` or `cg_`.
+If it lacks a privilege, `init`, `plan` and `apply` name it and print these
+commands.
 
 ### Declare and apply the spaces
 
@@ -139,12 +128,11 @@ members = ["alice", "bob"]
 memory_limit_mb = 4096
 ```
 
-- **`members`** at the top lists every user who gets a personal space.
-- **`personal_memory_limit_mb`** caps each personal space's memory, with a
-  [tenant profile](/database-management/tenant-profiles).
-- **`[spaces.NAME]`** declares a shared space, its members and its memory cap.
-  `labels` and `edge_types` set what members may write; the default is memory
-  files only.
+| Key | What it sets |
+| --- | --- |
+| `members` (at the top) | Every user who gets a personal space |
+| `personal_memory_limit_mb` | Each personal space's memory cap, with a [tenant profile](/database-management/tenant-profiles) |
+| `[spaces.NAME]` | A shared space, its `members` and `memory_limit_mb`. `labels` and `edge_types` set what members may write, memory files by default. |
 
 Apply the spec as the admin login:
 
@@ -156,14 +144,12 @@ context-graph-spaces plan spaces.toml
 context-graph-spaces apply spaces.toml
 ```
 
-`plan` prints what `apply` would change. `apply` creates what's missing and,
-for each new login, prints a one-time `join` command with its password, and the
-password of the `cg_service` user. These lines are the only copy of the
-passwords.
+`ADMIN_PASSWORD` is the password `init` printed, or your existing admin's.
 
-If `apply` fails partway, it still prints the lines for the logins it created,
-then the error. Run it again once the error is fixed, and it continues where it
-stopped. Running it again when nothing changed changes nothing.
+`plan` prints what `apply` would change. `apply` creates what's missing and
+prints a one-time `join` command with the password of each new login, and the
+`cg_service` password. These are the only copies. If `apply` fails partway, it
+still prints them; run it again after fixing the error.
 
 `apply` creates and maintains:
 
@@ -181,9 +167,8 @@ and only touches objects whose names start with `u_`, `space_` or `cg_`.
 
 ### Run the shared space worker
 
-Members can only write memory files to a shared space. The `cg_service` user
-builds the knowledge graph there, and the embeddings recall uses. Run the
-worker next to `apply`, with the password `apply` printed:
+The worker builds the knowledge graph and embeddings in shared spaces, as the
+`cg_service` user. Run it with the password `apply` printed:
 
 ```bash
 export CG_SERVICE_PASSWORD=SERVICE_PASSWORD
@@ -196,16 +181,12 @@ Personal spaces are extracted on each user's machine, as in the Community
 edition.
 
 On a server from `compose`, add `CG_SERVICE_PASSWORD=SERVICE_PASSWORD` to
-`.env` and put the spec where `--spec` says. The `worker` service belongs to
-the Docker Compose `worker` profile, so Compose starts it only when you name
-that profile:
+`.env`, put the spec at the `--spec` path, and start the Docker Compose
+`worker` profile:
 
 ```bash
 docker compose --profile worker up -d
 ```
-
-The worker keeps its packages and model on a volume, so only its first start
-downloads them.
 
 <Callout type="info">
 Without the worker, shared memory files are still stored and read, but recall
@@ -214,12 +195,11 @@ can't find them by meaning or through the knowledge graph.
 
 ### Run spaces on Kubernetes
 
-The MAGE image has no embedding model. The first time recall embeds text,
-Memgraph downloads the model into `$HOME/.cache/huggingface`. The
+The
 [high availability Helm chart](/database-management/clustering/high-availability/setup-ha-cluster-k8s)
-runs data instances with a read-only root filesystem, so the download fails and
-recall times out in every space. Point the cache at the data volume on every
-data instance in the chart's values:
+runs data instances with a read-only root filesystem, so Memgraph can't
+download the embedding model into `$HOME/.cache/huggingface`, and recall times
+out. In the chart's values, point the cache at the data volume:
 
 ```yaml
 extraEnv:
@@ -228,12 +208,13 @@ extraEnv:
       value: /var/lib/memgraph/huggingface
 ```
 
-If `extraEnv.data` is already set, add this entry to it. Each data instance
-needs outbound HTTPS to `huggingface.co` for its first download, about 130 MB.
-Without it, copy the model into that directory and set `HF_HUB_OFFLINE=1`.
+If `extraEnv.data` is already set, add the entry to it. The first download,
+about 130 MB, needs outbound HTTPS to `huggingface.co`. Without it, copy the
+model into that directory and add an entry with `name: HF_HUB_OFFLINE` and
+`value: "1"`.
 
-Every data instance needs the model, not only the current MAIN, or recall fails
-after a failover. `init` checks only the instance it connects to.
+Every data instance needs the model, or recall fails after a failover. `init`
+checks only the instance it connects to.
 
 ## Join as a user
 
@@ -243,11 +224,10 @@ Each user runs the `join` command with the Memgraph URL and their login:
 memgraph-context-graph join bolt://memgraph.example.com:7687 alice
 ```
 
-`join` prompts for the password, installs the `context-graph-spaces` package
-if it's missing, and sets `edition = "enterprise"`, the URL, the login and the
-password in the [configuration file](/ai-ecosystem/ai-memory/configuration#configuration-file).
-It then checks the login and prints your personal space and the shared spaces
-you can read:
+`join` prompts for the password, installs `context-graph-spaces` if needed,
+writes `edition = "enterprise"`, the URL, the login and the password to the
+[configuration file](/ai-ecosystem/ai-memory/configuration#configuration-file),
+checks the login, and prints your spaces:
 
 ```plaintext copy=false
 Wrote /home/alice/.config/context-graph/config.toml: edition = enterprise, login 'alice'.
@@ -256,14 +236,16 @@ Next: memgraph-context-graph setup <runtime> (e.g. claude-code) --memory-backend
   Shared spaces are reached through the memory tool, which only that backend turns on.
 ```
 
-Agents read and write shared memory files only through Context Graph's memory
-tool, so run [setup](/ai-ecosystem/ai-memory/get-started) next with
-`--memory-backend context-graph`. If Context Graph is already your agents'
-memory, `join` says so instead.
+Agents reach shared memory files only through Context Graph's `memory` tool,
+so run [setup](/ai-ecosystem/ai-memory/get-started) next with
+`--memory-backend context-graph`, unless `join` says it's already on.
 
-For a [high availability cluster](/database-management/clustering/high-availability),
-join with the `neo4j://` URL of a coordinator. Writes through a `neo4j://` URL
-need `memgraph-context-graph` 0.12.5 or later.
+- **Some agents only:** add `--agent RUNTIME` once per agent, as in
+  `--agent codex --agent cursor`. The login goes into a
+  [configuration profile](/ai-ecosystem/ai-memory/configuration#send-one-agents-memory-to-another-memgraph)
+  for those agents.
+- **High availability cluster:** join with a coordinator's
+  [`neo4j://` URL](/ai-ecosystem/ai-memory/configuration#use-your-own-memgraph).
 
 `join` writes the configuration file before it checks the login. If the check
 fails, it says why:
@@ -276,13 +258,8 @@ fails, it says why:
 
   `PATH` is the configuration file's path. Run `join` again with the right
   password.
-- **A login that `apply` didn't provision:** the login has no personal space.
-  Ask your admin to add it to the spec's `members` and run `apply`.
-
-To use shared spaces from only some of your agents, add `--agent RUNTIME` for
-each one. The login then goes into a
-[configuration profile](/ai-ecosystem/ai-memory/configuration#send-one-agents-memory-to-another-memgraph)
-for those agents, and the others keep their Memgraph.
+- **A login `apply` didn't provision** has no personal space. Ask your admin
+  to add it to the spec's `members` and run `apply`.
 
 In the [terminal viewer](/ai-ecosystem/ai-memory/graph#browse-the-graph),
 press `w` to switch to the next space you can read.
