@@ -41,6 +41,49 @@ to start because of it, start it without `--system-user-internal-hash-file`,
 rename the user or role on MAIN, and restart the REPLICA with the flag once
 the change has replicated.
 
+## v3.15 - Profile assignments with uppercase letters
+
+Memgraph 3.15 applies a [user
+profile](/database-management/authentication-and-authorization/user-profiles)
+assigned with uppercase letters, such as `SET PROFILE FOR TestUser TO p1`.
+Older releases ignored such an assignment and applied only all-lowercase ones.
+After the upgrade, these users can hit session or memory limits they never hit
+before.
+
+In a replicated cluster, check users listed in several profiles under
+different spellings, such as `alice` in `p1` and `Alice` in `p2`. While MAIN
+runs the older release, a write to `p2`, even `UPDATE PROFILE`, can make
+upgraded REPLICAs apply a different profile than MAIN. If none of the
+spellings is all-lowercase, MAIN and a REPLICA differ as soon as the REPLICA
+is upgraded.
+
+Memgraph doesn't report or log the difference. Before upgrading, on MAIN:
+
+1. Run `SHOW USERS FOR PROFILE` for each profile and note users listed under
+   different spellings.
+2. Run `CLEAR PROFILE FOR` with each spelling that has uppercase letters,
+   written exactly as listed, such as `CLEAR PROFILE FOR Alice`. The older
+   release matches only the exact spelling, so `SET PROFILE FOR alice` leaves
+   `Alice` in `p2`.
+3. Run `SET PROFILE FOR alice TO p1` with the lowercase name and the profile
+   the user should have.
+4. Until MAIN is upgraded, write usernames in lowercase in profile commands.
+   A new assignment such as `SET PROFILE FOR ALICE TO p2` makes the REPLICAs
+   diverge again.
+
+An upgraded instance whose data lists a user under different spellings still
+starts. It logs an error for each such user, such as
+`User 'alice' is assigned to profiles p1, p2 under different spellings`. It
+applies the profile holding the all-lowercase spelling, if there is one.
+Otherwise it applies one of the profiles, so the user can get limits they
+didn't have before.
+
+To choose, run `SET PROFILE FOR alice TO p1` or `CLEAR PROFILE FOR alice`. The
+choice persists across restarts; `UPDATE PROFILE` doesn't settle it.
+`SHOW USERS FOR PROFILE` lists the user only under the profile that applies.
+In a replicated cluster, REPLICAs show the same profiles as MAIN again once
+MAIN is upgraded and restarted.
+
 ## v3.14 - Profile changes in transactions
 
 Memgraph 3.14 refuses [user
