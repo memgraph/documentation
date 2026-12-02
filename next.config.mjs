@@ -66,12 +66,12 @@ export default withNextra({
       },
       {
         source: '/getting-started/licensing',
-        destination: '/database/database-management/enterprise-license',
+        destination: '/database/community-and-enterprise',
         permanent: true
       },
       {
         source: '/getting-started/licensing.md',
-        destination: '/database/database-management/enterprise-license.md',
+        destination: '/database/community-and-enterprise.md',
         permanent: true
       },
       {
@@ -921,7 +921,7 @@ export default withNextra({
       },
       {
         source: '/memgraph/how-to-guides/enterprise-features',
-        destination: '/database/database-management/enterprise-license',
+        destination: '/database/community-and-enterprise',
         permanent: true
       },
       {
@@ -931,7 +931,7 @@ export default withNextra({
       },
       {
         source: '/memgraph/reference-guide/enterprise-features',
-        destination: '/database/database-management/enterprise-license',
+        destination: '/database/community-and-enterprise',
         permanent: true
       },
       {
