@@ -66,12 +66,12 @@ export default withNextra({
       },
       {
         source: '/getting-started/licensing',
-        destination: '/database/database-management/enabling-memgraph-enterprise',
+        destination: '/database/database-management/enterprise-license',
         permanent: true
       },
       {
         source: '/getting-started/licensing.md',
-        destination: '/database/database-management/enabling-memgraph-enterprise.md',
+        destination: '/database/database-management/enterprise-license.md',
         permanent: true
       },
       {
@@ -921,22 +921,22 @@ export default withNextra({
       },
       {
         source: '/memgraph/how-to-guides/enterprise-features',
-        destination: '/database/database-management/enabling-memgraph-enterprise',
+        destination: '/database/database-management/enterprise-license',
         permanent: true
       },
       {
         source: '/memgraph/reference-guide/enabling-enterprise',
-        destination: '/database/database-management/enabling-memgraph-enterprise',
+        destination: '/database/database-management/enterprise-license',
         permanent: true
       },
       {
         source: '/memgraph/reference-guide/enterprise-features',
-        destination: '/database/database-management/enabling-memgraph-enterprise',
+        destination: '/database/database-management/enterprise-license',
         permanent: true
       },
       {
         source: '/memgraph/reference-guide/runtime-settings',
-        destination: '/database/database-management/enabling-memgraph-enterprise',
+        destination: '/database/database-management/enterprise-license',
         permanent: true
       },
       {
@@ -3148,7 +3148,7 @@ export default withNextra({
       },
       {
         source: '/memgraph/2.10.0/reference-guide/runtime-settings',
-        destination: '/database/database-management/enabling-memgraph-enterprise',
+        destination: '/database/database-management/enterprise-license',
         permanent: true
       },
       {
@@ -3193,7 +3193,7 @@ export default withNextra({
       },
       {
         source: '/memgraph/2.4.0/reference-guide/enabling-enterprise',
-        destination: '/database/database-management/enabling-memgraph-enterprise',
+        destination: '/database/database-management/enterprise-license',
         permanent: true
       },
       {
@@ -3369,8 +3369,18 @@ export default withNextra({
         permanent: true
       },
       {
+        source: '/database-management/enabling-memgraph-enterprise',
+        destination: '/database/database-management/enterprise-license',
+        permanent: true
+      },
+      {
+        source: '/database-management/enabling-memgraph-enterprise.md',
+        destination: '/database/database-management/enterprise-license.md',
+        permanent: true
+      },
+      {
         source: '/configuration/enabling-memgraph-enterprise',
-        destination: '/database/database-management/enabling-memgraph-enterprise',
+        destination: '/database/database-management/enterprise-license',
         permanent: true
       },
       {
