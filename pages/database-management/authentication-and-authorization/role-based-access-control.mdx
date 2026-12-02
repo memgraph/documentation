@@ -44,13 +44,14 @@ In other words, each privilege that is granted to a user role is automatically
 granted to all the users with that role (unless it has been explicitly denied to
 that user). Similarly, each privilege that is denied to a user role is
 automatically denied to all users with that role (even if it has been explicitly
-granted to that user).
+granted to that user), unless it's a [weak deny](#make-a-deny-overridable).
 
 When a user has multiple roles, their permissions are combined using the
 following rules:
 - **Grants**: If any role grants a permission, the user has that permission
 - **Denies**: If any role denies a permission, the user is denied that
-  permission
+  permission, unless it's a [weak deny](#make-a-deny-overridable) that a grant
+  from another role, or from the user, overrides
 - **Database Access**: If any role grants access to a database, the user has
   access
 - **Fine-grained Permissions**: Label-based, edge type, and property permissions
@@ -258,14 +259,15 @@ For a comprehensive reference of which privileges are required for specific quer
 
 <Callout type="warning">
 **Breaking change in Memgraph 3.13:** the `COORDINATOR` privilege was removed —
-it never gated any operation. It is no longer accepted in `GRANT` / `DENY` /
-`REVOKE` statements and is no longer reported by `SHOW PRIVILEGES`. A stale
+it never gated any operation. `GRANT`, `DENY` and `REVOKE` statements that name
+it fail with a [syntax error](/help-center/errors/auth#error-5), and it is no
+longer reported by `SHOW PRIVILEGES`. A stale
 `COORDINATOR` grant in an existing deployment is never reported and never
 checked, so no migration is needed.
 
-Access to [high availability](/database-management/clustering/high-availability) coordinators is now
-controlled by the `COORDINATOR_READ` and `COORDINATOR_WRITE` privileges. These
-are **coordinator-only**: they are granted to roles that live on the
+Access to [high availability](/database-management/clustering/high-availability) coordinators is
+controlled by the `COORDINATOR_READ` and `COORDINATOR_WRITE` privileges, which
+aren't a replacement for `COORDINATOR`. These are **coordinator-only**: they are granted to roles that live on the
 coordinators themselves, they are not part of the data-instance privilege set,
 and `GRANT ALL PRIVILEGES` on a data instance does not grant them. See
 [coordinator
@@ -363,7 +365,8 @@ connections will be rejected.
 
 Memgraph will execute a query if and only if either a user or its role is
 granted that privilege and neither the user nor its role are denied that
-privilege. Otherwise, Memgraph will not execute that specific query. Note that
+privilege, except by a [weak deny](#make-a-deny-overridable) that a grant
+overrides. Otherwise, Memgraph will not execute that specific query. Note that
 `DENY` is a stronger operation than `GRANT`. This is also notable from the fact
 that if neither the user nor its role are explicitly granted or denied a certain
 privilege, that user will not be able to perform that specific query. This effect
@@ -381,6 +384,9 @@ DENY        | NULL        | DENY
 NULL        | GRANT       | GRANT
 NULL        | DENY        | DENY
 NULL        | NULL        | DENY
+
+In this table, `DENY` is a strong deny. A [weak deny](#make-a-deny-overridable)
+loses to a grant of the same privilege.
 
 Once the privileges are changed, they take full effect once the user reconnects
 to the database.
@@ -415,6 +421,109 @@ For example, to deny `AUTH` and `INDEX` privileges to users with the
 ```cypher
 DENY AUTH, INDEX TO moderator;
 ```
+
+#### Make a deny overridable
+
+A deny is strong by default: no grant overrides it. A weak deny is the same
+prohibition, except that a matching grant from another role, or from the user,
+overrides it. Use it when a user holds two roles and the broader one
+should win. Available since Memgraph 3.15.
+
+```plaintext
+[WEAK | STRONG] DENY PRIVILEGE_LIST TO [USER | ROLE] USER_OR_ROLE;
+```
+
+`PRIVILEGE_LIST` is a comma-separated list of privileges, and `USER_OR_ROLE` is
+the user or role to deny them to. `WEAK` and `STRONG` are optional; without
+either, the deny is strong, so `STRONG DENY` is the same as `DENY`. `WEAK` and
+`STRONG` also work on
+[label](#label-based-access-control), edge-type and
+[property](#property-based-access-control) denies, and on `DENY ALL
+PRIVILEGES`.
+
+For example, the `support` role weak-denies `INDEX` and the `indexer` role
+grants it. `alice` holds both roles and can manage indexes. `bob` holds only
+`support` and can't:
+
+```cypher
+CREATE ROLE support;
+CREATE ROLE indexer;
+WEAK DENY INDEX TO support;
+GRANT INDEX TO indexer;
+CREATE USER alice;
+SET ROLE FOR alice TO support, indexer;
+CREATE USER bob;
+SET ROLE FOR bob TO support;
+```
+
+Which grant overrides a weak deny depends on what the deny is on. Rules, label
+specifications and `{*}` are explained under [label-based access
+control](#label-based-access-control) and [property-based access
+control](#property-based-access-control).
+
+- **A privilege**: a grant of the same privilege.
+- **A label or edge type**: the deny is checked on each label or edge type it
+  names. On each one, it holds unless a grant of the same permission is on a
+  rule that matches the node or relationship and names that label or edge type.
+- **A property**: as for a label, and the grant must also name the property. A
+  `{*}` grant doesn't override a weak deny on a named property. A weak deny on
+  `{*}` is overridden by a grant of the property, named or `{*}`.
+- **All labels**: a deny on `*` (`ON NODES CONTAINING LABELS *`) is overridden
+  only by a grant on `*`, and a grant on `*` never overrides a deny on a named
+  label.
+
+An override applies per permission. `UPDATE` covers `SET LABEL`,
+`REMOVE LABEL`, `SET PROPERTY`, `CREATE EDGE` and `DELETE EDGE`, so a
+`GRANT SET LABEL` on another role lifts only that part of a `WEAK DENY UPDATE`.
+
+For example, one role weak-denies `READ` on `:Employee, :Manager`, and another
+grants `READ` on `:Employee`. A user holding both gets:
+
+| Node | Result | Why |
+|---|---|---|
+| `:Employee` | granted | the grant names `:Employee` and matches the node |
+| `:Employee:Manager` | denied | nothing grants `:Manager` |
+| `:Employee:Intern` | granted | the deny names only `:Employee` on this node, and the grant covers it |
+| `:Manager` | denied | the grant doesn't match the node |
+
+Weak and strong denies combine as follows:
+
+- **The grant must come from another source.** That's another of the user's
+  roles, or the user. A role never overrides its own weak deny. A role that
+  denies the permission on any rule matching the node doesn't override another
+  role's weak deny there.
+- **On a database the user reaches only through a role, the user's own
+  privileges don't count.** They don't override a role's weak deny of a
+  privilege there. The user's label, edge-type and property permissions still
+  count.
+- **An overridden weak deny steps aside rather than granting.** The rule is then
+  decided by what remains, so an overridden weak deny on `{salary}` falls
+  through to the rule's `{*}` entry, and a strong `{*}` deny there still denies.
+- **A strong deny wins over a grant of the same thing.** No grant or weak deny
+  elsewhere changes that.
+- **Running a deny again on the same role replaces its strength.** `WEAK DENY`
+  followed by `DENY` on one role leaves a strong deny.
+- **`REVOKE` removes a deny of either strength.**
+- **Only the roles a user holds on the queried database count.** If the role
+  with the grant covers only some databases, a weak deny is overridden on
+  those and holds on the rest.
+
+`DENY DATABASE`, and `DENY IMPERSONATE_USER` with a list of users, take no
+strength and are always absolute.
+
+Memgraph doesn't report a weak deny that nothing overrides: the user doesn't see
+the node, or gets `NULL` for the property. To keep overrides easy to follow,
+put each one in a small role of its own, such as `salary_reader` with
+`GRANT READ {salary} ON NODES CONTAINING LABELS :Employee`, and give that role
+to whoever needs it alongside their main role.
+
+<Callout type="warning">
+In a [replication](/database-management/clustering/replication) cluster,
+upgrade every REPLICA to Memgraph 3.15 before the MAIN. A Memgraph 3.14 REPLICA
+rejects every user and role that a 3.15 MAIN sends, so system replication to it
+fails until it's upgraded. An earlier REPLICA enforces a weak deny as strong,
+so run `WEAK DENY` only once every instance runs 3.15.
+</Callout>
 
 #### Revoke privileges
 
@@ -473,6 +582,10 @@ To check privilege for a certain user or role, run the following query:
 SHOW PRIVILEGES FOR [USER | ROLE] user_or_role;
 ```
 
+The result has three columns: `privilege`, `effective` and `description`. The
+`effective` column shows `GRANT`, `STRONG DENY` or `WEAK DENY`. Before
+Memgraph 3.15, it showed `DENY` for every deny.
+
 In multi-tenant environments, privileges can differ depending on the target
 database. The SHOW PRIVILEGE query can be expanded to show privileges on
 specific databases as the following:
@@ -529,9 +642,9 @@ data secure from those who don't have adequate permission.
 ### Label-based access control
 
 Label-based permissions use `GRANT`, `DENY`, and `REVOKE` to control access.
-`DENY` takes precedence over `GRANT`: an explicit deny cannot be overridden by
-any grant, regardless of role configuration. If no rule matches a node or edge,
-access is denied by default: this is called a "silent deny".
+`DENY` takes precedence over `GRANT`: an explicit deny can't be overridden by
+any grant, unless it's a [weak deny](#make-a-deny-overridable). If no rule
+matches a node or edge, access is denied by default: this is called a "silent deny".
 
 The available permissions are:
 
@@ -631,7 +744,9 @@ GRANT READ ON NODES CONTAINING LABELS * TO charlie;
 ```
 
 To explicitly deny access to a node, use `DENY`. A deny rule overrides any
-grants for the same label specification, regardless of role configuration.
+grants for the same label specification, regardless of role configuration. A
+[weak deny](#make-a-deny-overridable) is the exception: a grant on another rule
+can override it.
 
 ```cypher
 DENY * ON NODES CONTAINING LABELS :User, :Person TO charlie;
@@ -760,7 +875,10 @@ logic for grants and explicit denies:
 the user has that permission
 - If any role or the user denies a permission on a label specification, the user
 is denied that access, overriding any grants
-- Each label specification is evaluated independently based on its label list
+- A [weak deny](#make-a-deny-overridable) is the exception: a grant of the same
+permission from another role, or from the user, on a rule that matches the node
+and names the denied label, overrides it
+- Each label specification is matched independently based on its label list
 and matching mode
 
 For example, if a user has Role A granting `READ` on `:Item` and Role B granting
@@ -776,7 +894,8 @@ applied and their permissions are combined:
 - The effective permissions for a node are the union (OR) of all grants from
 matching rules
 - If any matching rule has a deny, it overrides all grants for the affected
-permissions
+permissions, unless it's a [weak deny](#make-a-deny-overridable) that a grant
+from another role, or from the user, overrides
 - Rules are matched based on their label specification and matching mode
 
 For example, given the following rules:
@@ -884,6 +1003,10 @@ These commands return the aggregated privileges (including label-based and
 property-based permissions) for the user or role in the specified database
 context.
 
+A grant, a strong deny and a weak deny on the same label, edge type or property
+each get their own row, even when one of them wins. Privileges such as `CREATE`
+keep one row each, showing the result.
+
 **Note**:
 - For **users**: In multi-tenant environments, you must specify the database
   context.
@@ -900,7 +1023,8 @@ PBAC controls which individual properties on those nodes and relationships a use
 can read or write.
 
 PBAC uses the same `GRANT`, `DENY`, and `REVOKE` commands as LBAC, with the
-same precedence rules: `DENY` overrides `GRANT`, and if no rule matches a
+same precedence rules: `DENY` overrides `GRANT` unless it's a
+[weak deny](#make-a-deny-overridable), and if no rule matches a
 property, access is denied by default (silent deny).
 
 The available permissions are:
@@ -1077,10 +1201,40 @@ permissions, the permissions are combined:
 permission
 - If any role or the user denies a property permission, the user is denied
 that access, overriding any grants
+- A [weak deny](#make-a-deny-overridable) is the exception: a grant of the same
+permission from another role, or from the user, that names the property on a
+rule that matches the node, overrides it
 
 For example, if a user has Role A granting `READ {salary}` on `:Employee` and
 Role B denying `READ {salary}` on `:Employee`, the deny takes precedence and the
 user cannot see the `salary` property.
+
+To let Role A win, make Role B's deny a [weak deny](#make-a-deny-overridable).
+For example, `engineer` reads every `:Employee` property except `salary`, and
+`hr` reads `salary`:
+
+```cypher
+CREATE ROLE engineer;
+CREATE ROLE hr;
+GRANT READ ON NODES CONTAINING LABELS :Employee TO engineer;
+GRANT READ {*} ON NODES CONTAINING LABELS :Employee TO engineer;
+WEAK DENY READ {salary} ON NODES CONTAINING LABELS :Employee TO engineer;
+GRANT READ ON NODES CONTAINING LABELS :Employee TO hr;
+GRANT READ {salary} ON NODES CONTAINING LABELS :Employee TO hr;
+GRANT MATCH TO engineer;
+GRANT MATCH TO hr;
+CREATE USER eve;
+SET ROLE FOR eve TO engineer;
+CREATE USER frank;
+SET ROLE FOR frank TO engineer, hr;
+CREATE (:Employee {name: 'Alice', salary: 9999});
+```
+
+When `eve` runs `MATCH (e:Employee) RETURN e.name, e.salary;`, the result is
+`Alice` and `NULL`. `frank` gets `Alice` and `9999`, because `hr` grants
+`READ {salary}` on a rule that matches the node. The grant must name the
+property: a `{*}` grant doesn't override the weak deny. A `{salary}` grant on
+`:Employee, :Contractor` does, because that rule matches every `:Employee` node.
 
 Global property permissions (granted on `{*}`) act as a per-property fallback.
 For each property access check, the resolution order is:
