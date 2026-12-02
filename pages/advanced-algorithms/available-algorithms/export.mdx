@@ -1,0 +1,355 @@
+---
+title: export
+description: Export the whole graph, chosen nodes and relationships, or a projected subgraph as JSON, to a file or as a string in the query result.
+---
+
+import { Callout } from 'nextra/components'
+import { Cards } from 'nextra/components'
+import GitHub from '/components/icons/GitHub'
+
+# export
+
+The `export` module writes a graph as JSON for other systems to read: the
+[whole database](#json_all), [chosen nodes and relationships](#json_data), or a
+[map of nodes and relationships](#json_graph), such as a subgraph made with
+`project()`. It writes the JSON to a file on the Memgraph server or returns it
+as a string in the query result. Available since Memgraph 3.15.
+
+To export JSON that you import back into Memgraph with
+[`import_util.json()`](/advanced-algorithms/available-algorithms/import_util),
+use [`export_util.json()`](/advanced-algorithms/available-algorithms/export_util#json)
+instead. The two modules write different JSON, and `import_util.json()` can't
+read the output of `export`.
+
+<Cards>
+  <Cards.Card
+    icon={<GitHub />}
+    title="Source code"
+    href="https://github.com/memgraph/memgraph/blob/master/src/mage/cpp/export_module/export_module.cpp"
+  />
+</Cards>
+
+| Trait               | Value      |
+| ------------------- | ---------- |
+| **Module type**     | util       |
+| **Implementation**  | C++        |
+| **Parallelism**     | sequential |
+
+## Procedures
+
+All three procedures take a `file` path and an optional `config` map, and
+return the same [output columns](#output-columns). Where the JSON goes depends
+on `file` and the `stream` key of `config`:
+
+- **`file` is a path:** Memgraph writes the JSON to that file and returns
+  `null` in the `data` column.
+- **`file` is `null` or `""`, and `config` has `stream: true`:** Memgraph
+  returns the JSON as a string in `data` and writes no file.
+- **`file` is `null` or `""`, without `stream: true`:** Memgraph writes no file
+  and returns `null` in `data`, with the counts filled in.
+
+The examples on this page use this graph:
+
+```cypher
+CREATE (alice:Person {name: "Alice"})-[:KNOWS {since: 2020}]->(bob:Person {name: "Bob"}),
+       (bob)-[:KNOWS {since: 2023}]->(carol:Person:Engineer {name: "Carol"}),
+       (carol)-[:WORKS_AT]->(:Company {name: "Memgraph"});
+```
+
+### `json_all()`
+
+Exports every node and relationship in the database.
+
+{<h4 className="custom-header"> Input: </h4>}
+
+- `file: string` ➡ Path of the file to write, or `null`.
+- `config: Map (default={})` ➡ The [configuration](#configuration).
+
+{<h4 className="custom-header"> Output: </h4>}
+
+The [output columns](#output-columns).
+
+{<h4 className="custom-header"> Usage: </h4>}
+
+Export the database to `/tmp/graph.json`:
+
+```cypher
+CALL export.json_all("/tmp/graph.json")
+YIELD file, nodes, relationships, properties
+RETURN file, nodes, relationships, properties;
+```
+
+```plaintext copy=false
++-------------------+-------------------+-------------------+-------------------+
+| file              | nodes             | relationships     | properties        |
++-------------------+-------------------+-------------------+-------------------+
+| "/tmp/graph.json" | 4                 | 3                 | 6                 |
++-------------------+-------------------+-------------------+-------------------+
+```
+
+The file has one JSON object per line, nodes first:
+
+```plaintext copy=false
+{"type":"node","id":"0","labels":["Person"],"properties":{"name":"Alice"}}
+{"type":"node","id":"1","labels":["Person"],"properties":{"name":"Bob"}}
+{"type":"node","id":"2","labels":["Engineer","Person"],"properties":{"name":"Carol"}}
+{"type":"node","id":"3","labels":["Company"],"properties":{"name":"Memgraph"}}
+{"type":"relationship","id":"0","label":"KNOWS","properties":{"since":2020},"start":{"id":"0","labels":["Person"],"properties":{"name":"Alice"}},"end":{"id":"1","labels":["Person"],"properties":{"name":"Bob"}}}
+{"type":"relationship","id":"1","label":"KNOWS","properties":{"since":2023},"start":{"id":"1","labels":["Person"],"properties":{"name":"Bob"}},"end":{"id":"2","labels":["Engineer","Person"],"properties":{"name":"Carol"}}}
+{"type":"relationship","id":"2","label":"WORKS_AT","start":{"id":"2","labels":["Engineer","Person"],"properties":{"name":"Carol"}},"end":{"id":"3","labels":["Company"],"properties":{"name":"Memgraph"}}}
+```
+
+### `json_data()`
+
+Exports the nodes and relationships you pass in.
+
+{<h4 className="custom-header"> Input: </h4>}
+
+- `nodes: List[Node]` ➡ Nodes to export. `null` exports no nodes.
+- `rels: List[Relationship]` ➡ Relationships to export. `null` exports no
+  relationships.
+- `file: string` ➡ Path of the file to write, or `null`.
+- `config: Map (default={})` ➡ The [configuration](#configuration).
+
+A relationship is exported with its start and end nodes inside it, so you don't
+have to add them to `nodes`. A node that appears twice in `nodes` is counted
+twice. With the `JSON_LINES` and `JSON` formats it's also written twice, and
+with `JSON_ID_AS_KEYS` once. A relationship that appears twice in `rels` is
+written and counted once.
+
+{<h4 className="custom-header"> Output: </h4>}
+
+The [output columns](#output-columns).
+
+{<h4 className="custom-header"> Usage: </h4>}
+
+Export all `Person` nodes and the `KNOWS` relationships between them. Collect
+the nodes in their own `MATCH`, so a node that is on several relationships
+appears in `nodes` once:
+
+```cypher
+MATCH (p:Person)
+WITH collect(p) AS people
+MATCH (:Person)-[r:KNOWS]->(:Person)
+WITH people, collect(r) AS knows
+CALL export.json_data(people, knows, "/tmp/people.json")
+YIELD nodes, relationships
+RETURN nodes, relationships;
+```
+
+```plaintext copy=false
++---------------+---------------+
+| nodes         | relationships |
++---------------+---------------+
+| 3             | 2             |
++---------------+---------------+
+```
+
+Return the export in the query result instead of writing a file, as one JSON
+object:
+
+```cypher
+MATCH (c:Company)
+WITH collect(c) AS companies
+CALL export.json_data(companies, [], null, {stream: true, jsonFormat: "JSON"})
+YIELD data
+RETURN data;
+```
+
+```plaintext copy=false
++------------------------------------------------------------------------------------------------------------------------------+
+| data                                                                                                                         |
++------------------------------------------------------------------------------------------------------------------------------+
+| "{\"nodes\":[{\"type\":\"node\",\"id\":\"3\",\"labels\":[\"Company\"],\"properties\":{\"name\":\"Memgraph\"}}],\"rels\":[]}" |
++------------------------------------------------------------------------------------------------------------------------------+
+```
+
+### `json_graph()`
+
+Exports a graph given as a map of nodes and relationships, such as a subgraph
+made with the [`project()`](/advanced-algorithms/run-algorithms#run-procedures-on-subgraph)
+function.
+
+{<h4 className="custom-header"> Input: </h4>}
+
+- `graph: Map` ➡ A map with a `nodes` key and either a `relationships` or an
+  `edges` key, each holding a list of nodes or relationships. Without
+  `nodes`, the procedure fails with `Argument 'graph' has no 'nodes' key`,
+  and without both `relationships` and `edges`, with
+  `Argument 'graph' has no 'relationships' key`. If both `relationships` and
+  `edges` hold elements, the procedure raises an error.
+- `file: string` ➡ Path of the file to write, or `null`.
+- `config: Map (default={})` ➡ The [configuration](#configuration).
+
+{<h4 className="custom-header"> Output: </h4>}
+
+The [output columns](#output-columns).
+
+{<h4 className="custom-header"> Usage: </h4>}
+
+Pass the result of `project()` as a map of its `nodes` and `edges`. If you
+pass the projected graph itself, Memgraph reads it as the
+[subgraph](/advanced-algorithms/run-algorithms#run-procedures-on-subgraph) the
+procedure runs on, and the query fails with
+`'export.json_graph' requires between 2 and 3 arguments.`
+
+```cypher
+MATCH path = (:Person)-[:KNOWS]->(:Person)
+WITH project(path) AS graph
+CALL export.json_graph({nodes: graph.nodes, edges: graph.edges}, "/tmp/knows.json")
+YIELD nodes, relationships
+RETURN nodes, relationships;
+```
+
+```plaintext copy=false
++---------------+---------------+
+| nodes         | relationships |
++---------------+---------------+
+| 3             | 2             |
++---------------+---------------+
+```
+
+## Write to a file
+
+Memgraph writes the file on the server, as the user that runs Memgraph. In the
+Docker images, that user is `memgraph`, and the path is inside the container.
+Export to a [mounted folder](/deployment/environments/docker#mount-a-host-folder),
+or copy the file out with
+[`docker cp`](/deployment/environments/docker#copy-files-with-docker-cp).
+
+The procedures write each node and relationship to the file as they read it,
+so the JSON isn't held in memory. With `stream: true`, the whole export is held
+in memory and returned as one value.
+
+Memgraph writes the export to a temporary file next to the target and renames
+it when the export finishes, so a failed export leaves the previous file as it
+was. It writes the target in place instead, and a failed export can leave a
+partial file, when:
+
+- the target is a symbolic link, isn't a regular file, or has more than one
+  hard link;
+- the target belongs to another user or has an access control list;
+- Memgraph can't create the temporary file, for example because it can't
+  write to the folder.
+
+If Memgraph can't open the file, including an existing read-only file, the
+procedure fails with `Cannot open '<file>' for writing`.
+
+## Configuration
+
+All three procedures take the same `config` map, or `null` for the defaults.
+Keys not in this table are ignored.
+
+| Key | Default | Description |
+| --- | --- | --- |
+| `stream` | `false` | Return the JSON in `data` when `file` is `null` or `""`. With a `file`, it has no effect. |
+| `jsonFormat` | `JSON_LINES` | The [output format](#output-formats): `JSON_LINES`, `JSON` or `JSON_ID_AS_KEYS`, in any case. |
+| `writeNodeProperties` | `true` | Write the properties of nodes, including the start and end nodes inside each relationship. |
+| `writeRelationshipProperties` | the value of `writeNodeProperties` | Write the properties of relationships. |
+
+The boolean keys take `true`, `false`, `1` and `0`, or the strings `"true"`,
+`"false"`, `"yes"`, `"no"`, `"1"` and `"0"` in any case, with `""` meaning
+`false`. Any other value fails with
+`Config '<key>' must be a boolean (or one of true/false/yes/no/1/0)`.
+
+Any other `jsonFormat` value fails with
+`Unknown jsonFormat '<value>'; expected one of JSON_LINES, JSON, JSON_ID_AS_KEYS`.
+
+The `compression` and `charset` keys aren't supported and fail with
+`Config '<key>' is not supported by the export module`.
+
+## Output formats
+
+`jsonFormat` sets how the nodes and relationships are put together:
+
+- **`JSON_LINES`:** one JSON object per line, nodes first. An empty export is
+  an empty string.
+- **`JSON`:** one object, `{"nodes":[...],"rels":[...]}`. An empty export is
+  `{"nodes":[],"rels":[]}`.
+- **`JSON_ID_AS_KEYS`:** one object whose `nodes` and `rels` are maps from ID
+  to element, `{"nodes":{"0":{...}},"rels":{"0":{...}}}`. An empty export is
+  `{"nodes":{},"rels":{}}`.
+
+Each node and relationship is an object:
+
+- `type` is `node` or `relationship`, and `id` is the node or relationship ID
+  as a string.
+- A node has `labels`, sorted alphabetically, and `properties`. Both are left
+  out when empty.
+- A relationship has its type in `label`, its `properties` (left out when
+  empty), and its start and end nodes in `start` and `end`, each with `id`,
+  `labels` and `properties`.
+
+Property values are written as follows:
+
+- **Dates, times and durations:** ISO 8601 strings, such as `"2024-05-01"`,
+  `"2024-05-01T09:15"` and `"PT1H30M"`. Seconds are left out when they and
+  their fraction are zero.
+- **Zoned datetimes:** the ISO 8601 string, followed by the time zone name in
+  brackets when the zone has a name, such as `"2024-05-01T09:15Z[Etc/UTC]"`.
+- **Points:** objects with a `crs` key of `cartesian`, `cartesian-3d`,
+  `wgs-84` or `wgs-84-3d`. Cartesian points have `x`, `y` and `z`, and WGS-84
+  points have `latitude`, `longitude` and `height`. The third value is `null`
+  for a 2D point.
+- **`NaN` and infinity:** the strings `"NaN"`, `"Infinity"` and `"-Infinity"`,
+  because JSON has no values for them.
+
+## Output columns
+
+| Column | Description |
+| --- | --- |
+| `file` | The `file` argument. |
+| `source` | What was exported: `"database: nodes(4), rels(3)"` from `json_all()`, and the same with `data:` from `json_data()` and `graph:` from `json_graph()`. |
+| `format` | Always `"json"`. |
+| `nodes` | The number of nodes exported. |
+| `relationships` | The number of relationships exported. |
+| `properties` | The number of properties on the exported nodes and relationships. |
+| `time` | How long the export took, in milliseconds. |
+| `rows` | `nodes` plus `relationships`. |
+| `batchSize` | Always `-1`. |
+| `batches` | Always `0`. |
+| `done` | Always `true`. |
+| `data` | The JSON as a string with `stream: true` and no `file`, otherwise `null`. |
+
+`properties` counts the properties also when `writeNodeProperties` or
+`writeRelationshipProperties` is `false`. It doesn't count the properties of
+the start and end nodes inside relationships.
+
+`YIELD *` returns the columns in alphabetical order. To get them in the order
+above, name them in `YIELD`.
+
+## APOC aliases
+
+Memgraph's [APOC mappings](/advanced-algorithms/available-algorithms#apoc-mappings)
+map `apoc.export.json.all`, `apoc.export.json.data` and
+`apoc.export.json.graph` to `export.json_all()`, `export.json_data()` and
+`export.json_graph()`, with the same arguments and output columns.
+
+<Callout type="warning">
+**Breaking change in Memgraph 3.15**: `apoc.export.json.all` and
+`apoc.export.json.graph` used to call `export_util.json()` and
+`export_util.json_graph()`, and `apoc.import.json` could read their files. To
+keep that output, call `export_util.json()` or `export_util.json_graph()`.
+</Callout>
+
+Code written for the aliases before Memgraph 3.15 needs these changes:
+
+- Yield `file` instead of `path`.
+- Pass `apoc.export.json.graph` one `graph` map instead of a list of nodes and
+  a list of relationships.
+- Replace the `write_properties` key with `writeNodeProperties`. The aliases
+  ignore `write_properties` and write the properties.
+- Pass a `file` argument, `null` to write no file. Calling an alias without
+  arguments fails.
+- Read the JSON from `data` only when `file` is `null` or `""`. With a file,
+  `data` is `null`.
+
+## Limitations
+
+- Enum properties can't be exported. When the procedure writes an enum
+  property, it fails with
+  `Cannot export an enum property: its type and value names are not available here`.
+  With `writeNodeProperties` and
+  `writeRelationshipProperties` set to `false`, elements with enum properties
+  export without their properties.
+- The output can't be compressed.
