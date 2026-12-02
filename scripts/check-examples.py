@@ -4,6 +4,8 @@
     python3 scripts/check-examples.py --base origin/main      # pages this branch changed
     python3 scripts/check-examples.py --pages querying/clauses/call.mdx
     python3 scripts/check-examples.py --all                   # every page (about an hour)
+    python3 scripts/check-examples.py --content ../worldwideweb/blog --base origin/main
+                                                              # another repo's posts, such as the blog
 
 Needs Docker. Each page runs on a fresh Memgraph MAGE container, its ```cypher blocks
 in page order, so an example can use data an earlier one created.
@@ -44,11 +46,20 @@ ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDe
 ap.add_argument('--base', help='git ref to compare with; checks the pages changed since it')
 ap.add_argument('--pages', nargs='*', default=[], help='pages under pages/ to check in full')
 ap.add_argument('--all', action='store_true', help='check every page in full')
+ap.add_argument('--content', help='folder of pages to check instead of pages/, such as the blog in memgraph/worldwideweb; '
+                'git and --pages paths are relative to it, and the release notes and module pages still come from this checkout')
 ap.add_argument('--image', help='Docker image (default: the newest release in the release notes)')
 ap.add_argument('--workers', type=int, default=4)
 ap.add_argument('--timeout', type=int, default=20, help='seconds per statement')
 a = ap.parse_args()
 
+# The pages being checked. Release notes and module pages always come from PAGES.
+CONTENT = Path(a.content).resolve() if a.content else PAGES
+if not CONTENT.is_dir():
+    ap.error(f'{CONTENT} is not a folder')
+GIT_ROOT = Path(subprocess.run(['git', '-C', str(CONTENT), 'rev-parse', '--show-toplevel'], capture_output=True, text=True).stdout.strip() or ROOT)
+# How the pages' paths are shown: relative to their repository, as GitHub annotations need.
+PREFIX = CONTENT.relative_to(GIT_ROOT).as_posix() if CONTENT.is_relative_to(GIT_ROOT) else str(CONTENT)
 GH = os.environ.get('GITHUB_ACTIONS') == 'true'
 LICENSED = bool(os.environ.get('MEMGRAPH_ENTERPRISE_LICENSE') and os.environ.get('MEMGRAPH_ORGANIZATION_NAME'))
 LICENCE_ARGS = ['-e', 'MEMGRAPH_ENTERPRISE_LICENSE', '-e', 'MEMGRAPH_ORGANIZATION_NAME'] if LICENSED else []
@@ -69,13 +80,13 @@ def sh(*args, inp=None, timeout=120):
 # ---------------------------------------------------------------- what to check
 
 def changed_lines(base):
-    """{page path under pages/: set of changed line numbers} for .md/.mdx pages changed since base."""
-    diff = sh('git', '-C', str(ROOT), 'diff', '-U0', '--no-color', f'{base}...HEAD', '--', 'pages').stdout
+    """{page path under CONTENT: set of changed line numbers} for .md/.mdx pages changed since base."""
+    diff = sh('git', '-C', str(GIT_ROOT), 'diff', '-U0', '--no-color', f'{base}...HEAD', '--', PREFIX).stdout
     out, cur = defaultdict(set), None
     for line in diff.splitlines():
         if line.startswith('+++ '):
             p = line[6:] if line.startswith('+++ b/') else None
-            cur = p[len('pages/'):] if p and p.endswith(('.md', '.mdx')) else None
+            cur = p[len(PREFIX) + 1:] if p and p.startswith(PREFIX + '/') and p.endswith(('.md', '.mdx')) else None
         elif line.startswith('@@') and cur:
             m = re.match(r'@@ -\S+ \+(\d+)(?:,(\d+))? @@', line)
             start, n = int(m.group(1)), int(m.group(2) if m.group(2) is not None else 1)
@@ -84,11 +95,11 @@ def changed_lines(base):
 
 
 def has_cypher(rel):
-    return '```cypher' in (PAGES / rel).read_text(errors='replace')
+    return '```cypher' in (CONTENT / rel).read_text(errors='replace')
 
 
 if a.all:
-    targets = {str(p.relative_to(PAGES)): None for p in sorted(PAGES.rglob('*.md*'))}
+    targets = {str(p.relative_to(CONTENT)): None for p in sorted(CONTENT.rglob('*.md*'))}
 elif a.pages:
     targets = {p: None for p in a.pages}
 elif a.base:
@@ -96,10 +107,10 @@ elif a.base:
 else:
     ap.error('give --base, --pages or --all')
 # None means every line of the page counts as changed.
-targets = {p: lines for p, lines in targets.items() if (PAGES / p).exists() and not p.startswith('memgraph-zero/')}
+targets = {p: lines for p, lines in targets.items() if (CONTENT / p).exists() and not p.startswith('memgraph-zero/')}
 CONFIG_PAGE = 'database-management/configuration.mdx'
 run_pages = sorted(p for p in targets if has_cypher(p))
-check_flags = CONFIG_PAGE in targets
+check_flags = CONTENT == PAGES and CONFIG_PAGE in targets
 if not run_pages and not check_flags:
     print('No changed page has Cypher examples or configuration flags to check.')
     sys.exit(0)
@@ -159,7 +170,7 @@ LICENCE = re.compile(r'enterprise|licen[cs]e', re.I)
 
 def blocks(rel):
     """(first line, last line, fence meta, code) for each ```cypher block, in page order."""
-    out, lines, i = [], (PAGES / rel).read_text(errors='replace').splitlines(), 0
+    out, lines, i = [], (CONTENT / rel).read_text(errors='replace').splitlines(), 0
     while i < len(lines):
         m = re.match(r'^(\s*)```cypher\b(.*)$', lines[i])
         if m:
@@ -280,7 +291,7 @@ def is_enterprise_module(mod):
 
 
 def says_licence(rel):
-    return bool(LICENCE.search((PAGES / rel).read_text(errors='replace')))
+    return bool(LICENCE.search((CONTENT / rel).read_text(errors='replace')))
 
 
 def expected_missing(name, rel):
@@ -299,7 +310,7 @@ def expected_missing(name, rel):
 
 def own_names(rel):
     """Procedures and functions the page defines in its own query module."""
-    text = (PAGES / rel).read_text(errors='replace')
+    text = (CONTENT / rel).read_text(errors='replace')
     return set(re.findall(r'(?:def|fn|void)\s+(\w+)\s*\(', text)) if re.search(r'@mgp\.|mgp::|mgp_|rsmgp', text) else set()
 
 
@@ -453,7 +464,7 @@ summary = ['## Examples and names', '',
 
 def line_for(r):
     stmt = r['stmt'].replace('\n', ' ')
-    return f"pages/{r['page']}:{r['first']}: {message(r)}" + (f"\n    {stmt[:200]}" if stmt else '')
+    return f"{PREFIX}/{r['page']}:{r['first']}: {message(r)}" + (f"\n    {stmt[:200]}" if stmt else '')
 
 
 def message(r):
@@ -470,15 +481,16 @@ for title, rs, level in (('Problems' if whole else 'In the blocks this change to
     for r in rs:
         print(scrub(line_for(r)))
         msg = message(r)
-        summary.append(f"- `pages/{r['page']}` line {r['first']}: {msg}")
+        summary.append(f"- `{PREFIX}/{r['page']}` line {r['first']}: {msg}")
         if GH:
             msg = scrub(msg).replace('%', '%25').replace('\r', '').replace('\n', '%0A')
-            print(f"::{level} file=pages/{r['page']},line={r['first']},endLine={r['last']}::{msg}")
+            print(f"::{level} file={PREFIX}/{r['page']},line={r['first']},endLine={r['last']}::{msg}")
     summary.append('')
 
 if not problems:
     summary.append('No problems.')
-summary += ['Blocks that are not meant to run can be marked: ```cypher template, invalid, neo4j or output. See AGENTS.md.']
+summary += ['Blocks that are not meant to run can be marked: ```cypher template, invalid, neo4j or output.'
+            + (' See AGENTS.md.' if CONTENT == PAGES else '')]
 if os.environ.get('GITHUB_STEP_SUMMARY'):
     with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as f:
         f.write(scrub('\n'.join(summary)) + '\n')

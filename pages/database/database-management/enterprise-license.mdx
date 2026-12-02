@@ -1,0 +1,139 @@
+---
+title: Enterprise license
+description: Provide a Memgraph Enterprise license key, check which key Memgraph uses, and manage the license memory limit and expiry.
+---
+
+# Enterprise license
+
+A Memgraph Enterprise license key turns on the features listed in [Enterprise
+features](/database/community-and-enterprise#enterprise-features). You get the
+key with Memgraph Enterprise or with a [30-day
+trial](https://memgraph.com/enterprise-trial), together with the organization
+name it was issued to. Set both values as shown in [Provide the
+license](#provide-the-license).
+
+## License sources and selection
+
+Memgraph accepts a license key from three sources and selects the best one on
+startup and whenever the license settings change:
+
+| Source | How to provide | Priority |
+|--------|---------------|---------|
+| **CLI flags** | `--license-key` and `--organization-name` at startup | Highest (3) |
+| **Environment variables** | `MEMGRAPH_ENTERPRISE_LICENSE` and `MEMGRAPH_ORGANIZATION_NAME` | Medium (2) |
+| **Database settings** | `SET DATABASE SETTING` queries (persisted to disk) | Lowest (1) |
+
+**Selection:** among all sources that provide a valid, non-expired key with a
+matching organization name, Memgraph picks the license with the furthest expiry
+date. A license with no expiry date (`valid_until = 0`, "forever") always
+beats any finite expiry. If two candidates expire at the same time, the
+higher-priority source wins.
+
+**Persistence:** Memgraph writes the selected license to disk, so it stays
+active after a restart even if you no longer pass the CLI flags or environment
+variables.
+
+## License types
+
+Memgraph issues the following license types. The `enterprise`, `ai_platform`
+and `oem` types turn on the [Enterprise
+features](/database/community-and-enterprise#enterprise-features); they differ in
+what the license memory limit counts.
+
+| Type           | Feature gating | What the license memory limit gates |
+| -------------- | -------------- | ----------------------------------- |
+| `enterprise`   | Enterprise     | **All** tracked memory — graph, query execution, and vector index memory combined. |
+| `ai_platform`  | Enterprise     | **Graph and query memory** (the `query+graph_memory_tracked` arena). Vector index memory grows unconstrained, gated only by the system [`--memory-limit`](/database/database-management/configuration#other) flag. |
+| `oem`          | Enterprise     | Set by the OEM agreement, for Memgraph distributed as part of another product. |
+| `oem_community` | Community     | Set by the OEM agreement. Enterprise features stay off. |
+
+[`SHOW LICENSE INFO`](/database/database-management/server-stats#license-information)
+shows the type of the active license in the `license_type` field.
+
+The `ai_platform` type is meant for vector-heavy workloads, such as GraphRAG and
+similarity search, where embeddings take most of the memory and shouldn't use up
+the licensed graph capacity.
+
+## Provide the license
+
+To turn on Memgraph Enterprise at startup, set the [configuration
+flags](/database/database-management/configuration#changing-configuration) or
+[environment
+variables](/database/database-management/configuration#environment-variables)
+from [License sources and selection](#license-sources-and-selection).
+
+On a running Memgraph Community instance, change the flags [during
+runtime](/database/database-management/configuration#change-configuration-during-runtime)
+or run these queries:
+
+```cypher
+SET DATABASE SETTING 'organization.name' TO 'YOUR_ORGANIZATION_NAME';
+SET DATABASE SETTING 'enterprise.license' TO 'YOUR_LICENSE_KEY';
+```
+
+Memgraph validates a key set with `SET DATABASE SETTING` immediately:
+- A **malformed or undecodable** key fails with an error, and the setting doesn't change.
+- An **already-expired** key fails with an error, and the setting doesn't change.
+- An **organization name mismatch** isn't checked when you set the key. Memgraph
+  catches it at the next revalidation, logs a warning and turns Enterprise
+  features off if no other source has a valid license.
+
+To check the values you set, run:
+
+```cypher
+SHOW DATABASE SETTING 'organization.name';
+SHOW DATABASE SETTING 'enterprise.license';
+```
+
+or:
+
+```cypher
+SHOW DATABASE SETTINGS;
+```
+
+To see the active license, its type, expiry and memory limit, run:
+
+```cypher
+SHOW LICENSE INFO;
+```
+
+## Upgrade or downgrade the license
+
+A license sets how much data you can store: a 1 TB license lets you store 1 TB.
+Memgraph compares the license's `memory_limit` with `memory_tracked` from
+[`SHOW STORAGE
+INFO`](/database/database-management/server-stats#storage-information), the RAM
+Memgraph tracks across all databases in the instance.
+
+When `memory_tracked` reaches `memory_limit`, Memgraph blocks write queries and
+allows only read and delete queries. You can still analyze the data, but you
+can't add more until you upgrade the license or delete data.
+
+A new license key with a higher limit allows writes again. When several valid
+keys are present, for example one from a CLI flag and one set with `SET
+DATABASE SETTING`, Memgraph uses the one with the furthest expiry, so a
+longer-lived key from any source takes effect immediately.
+
+To check how close you are to the limit, run `SHOW STORAGE INFO;` and compare
+`memory_tracked` with `memory_limit`.
+
+## License key expiry
+
+When the license key expires, Memgraph turns Enterprise features off and keeps
+your data. You can still add data, but Enterprise features stop working; for
+example, you can't create new databases.
+
+To renew an expired license, set the new key with `SET DATABASE SETTING` as
+shown in [Provide the license](#provide-the-license). The change applies
+immediately, without a restart.
+
+If Memgraph also gets the license from a CLI flag or an environment variable,
+update that source too, so Memgraph uses the new key after the next restart.
+For a Kubernetes high availability cluster, see [Rotate the
+license](/database/database-management/clustering/high-availability/setup-ha-cluster-k8s#rotate-the-license).
+
+## Switch between Community and Enterprise
+
+Memgraph keeps Enterprise user and role details when the license expires or is
+removed. If you change a user while Enterprise features are off, the user loses
+Enterprise-only details, such as multiple roles or impersonation privileges.

@@ -10,6 +10,7 @@ import { Callout } from 'nextra/components'
 Context Graph keeps its settings in one configuration file. Setup writes it,
 and the `config` command changes it. This page also covers how to
 [use your own Memgraph](#use-your-own-memgraph),
+[send one agent's memory to another Memgraph](#send-one-agents-memory-to-another-memgraph),
 [run setup again](#run-setup-again) to change your choices,
 [choose what is recorded](#choose-what-is-recorded), and
 [update](#update-context-graph) or [uninstall](#uninstall-context-graph)
@@ -21,14 +22,21 @@ Setup writes the configuration to `~/.config/context-graph/config.toml`,
 readable only by you. Set the `CONTEXT_GRAPH_CONFIG` environment variable to
 use another path.
 
-The file lists every key under a comment that says what it does. A key you
-haven't set is commented out, with its default, so you can see all settings
-in one place. Setup and `config set` rewrite the file: they keep your values
-and `[redact]` patterns, but not comments you add.
+The file lists every key with a comment, and keys you haven't set are
+commented out with their defaults. Setup and `config set` rewrite the file,
+keeping your values, `[redact]` patterns,
+[profiles](#send-one-agents-memory-to-another-memgraph) and line endings, but
+not your comments.
 
-The hooks read their settings only from this file, not from environment
-variables, because agents run hooks without your shell's environment. Change
-settings with the `config` command:
+Agents run hooks without your shell's environment, so the hooks read settings
+only from this file. Three environment variables choose where settings come
+from, but never set a value:
+
+- `CONTEXT_GRAPH_CONFIG`: the configuration file.
+- `CONTEXT_GRAPH_PROFILE`: the [profile](#send-one-agents-memory-to-another-memgraph).
+- `CONTEXT_GRAPH_AGENT`: the agent an MCP server runs for.
+
+Change settings with the `config` command:
 
 ```bash
 memgraph-context-graph config show
@@ -37,10 +45,10 @@ memgraph-context-graph config set identity.user_id alice
 memgraph-context-graph config set recall.turns_k ""
 ```
 
-An empty value, as in the last command, sets a key back to its default. The
-exception is `capture.connectors`, where an empty value records nothing.
-`config set` checks each value and refuses one that Context Graph can't use,
-so a typo doesn't break recording later. It takes these keys:
+An empty value, as in the last command, sets a key back to its default, except
+for `capture.connectors`, where it records nothing. `config set` checks each
+value and refuses one that Context Graph can't use, so a typo doesn't break
+recording later. It takes these keys:
 
 | Key | Default | What it sets |
 | --- | --- | --- |
@@ -56,7 +64,7 @@ so a typo doesn't break recording later. It takes these keys:
 | `capture.exclude_projects` | None | Directories in which nothing is recorded, by path or glob |
 | `memory.backend` | `native` | `context-graph` when Context Graph is the agents' [memory](/database/ai-ecosystem/ai-memory/recall-and-memory#memory), `native` when they keep their own. Set it with setup's `--memory-backend`, which also changes the agents' settings. |
 | `session_start.resume` | `true` | Whether a session starts with the [note on where you left off](/database/ai-ecosystem/ai-memory/recall-and-memory#recall) |
-| `recall.*` | See [Recall configuration](#recall-configuration) | The embedding model for recall, which searches run, and how many results each returns |
+| `recall.*` | See [Recall configuration](#recall-configuration) | How recall searches and what it returns |
 | `reconcile.auto_reconcile` | `false` | Whether the [knowledge graph](/database/ai-ecosystem/ai-memory/graph#add-a-knowledge-graph) is built after each session |
 | `ontology.path` | The default ontology | An ontology file for the knowledge graph |
 | `ontology.derive` | `extend` | Whether Context Graph adds types to your ontology: `extend` or `off` |
@@ -77,12 +85,12 @@ creates it with permissions `0600`; keep it that way.
 
 ### Recall configuration
 
-The `recall.*` keys set which searches
-[recall](/database/ai-ecosystem/ai-memory/recall-and-memory#what-recall-returns) runs
-and how many results each returns:
+The `recall.*` keys set how
+[recall](/database/ai-ecosystem/ai-memory/recall-and-memory#what-recall-returns)
+searches and what it returns:
 
 ```bash
-memgraph-context-graph config set recall.turns_k 12
+memgraph-context-graph config set recall.token_budget 8000
 memgraph-context-graph config set recall.lanes "memories, turns, text"
 ```
 
@@ -98,13 +106,29 @@ memgraph-context-graph config set recall.lanes "memories, turns, text"
 | `recall.facts_k` | `15` | Facts matched |
 | `recall.fact_turns_k` | `8` | Messages added for the matched facts |
 | `recall.user_fact_types` | `2` | Fact types gathered in full, for questions that count or list things |
-| `recall.user_facts_k` | `30` | Facts returned for those types |
+| `recall.user_facts_k` | `30` | Facts gathered for those types |
 | `recall.turn_chars` | `1500` | Characters shown per message |
 | `recall.query_instruction` | Depends on the model | Text added before the question when it's embedded. The English `bge` models get their retrieval instruction; other models get none |
+| `recall.packing` | `exchanges` | How results are grouped: `exchanges` (each message with its neighbors) or `turns` (messages and facts as separate rows) |
+| `recall.token_budget` | `6000` | Tokens `exchanges` packing returns per space |
+| `recall.supplemental_search` | `true` | Whether `exchanges` packing adds exchanges where a problem was solved |
 
-When you change `recall.embedding_model`, Context Graph computes the
-embeddings again with the new model, so embeddings from two models are never
-mixed. Memgraph downloads the model on first use.
+`exchanges` packing is available since `memgraph-context-graph` 0.12.0;
+earlier releases return `turns`. It counts tokens with the `cl100k_base`
+encoding, which it downloads the first time recall runs. Without network
+access, recall fails with an error that says how to preload it; `turns` packing
+needs no download.
+`exchanges` packing also raises `recall.turns_k` and `recall.text_k` to at
+least 24 and `recall.fact_turns_k` to at least 16, and `0` still turns a
+search off.
+
+Supplemental search runs only for questions with words such as issue, problem,
+error, fix, resolve, debug or troubleshoot. It needs the `turns` and `text`
+searches and MAGE, and takes at most a quarter of the budget left after memory
+files.
+
+Changing `recall.embedding_model` computes all embeddings again with the new
+model, which Memgraph downloads on first use.
 
 ### Extraction configuration
 
@@ -139,12 +163,14 @@ memgraph-context-graph config set memgraph.password
 memgraph-context-graph setup --memgraph-url bolt://memgraph.example.com:7687
 ```
 
-For a high availability cluster, use the `neo4j://` scheme with a coordinator's
-address, so the client routes writes to the MAIN instance:
+For a high availability cluster, use a coordinator's `neo4j://` URL, so writes
+go to the MAIN instance:
 
 ```bash
 memgraph-context-graph config set memgraph.url neo4j://coordinator.example.com:7687
 ```
+
+Writes through a `neo4j://` URL need `memgraph-context-graph` 0.12.5 or later.
 
 The instance needs the Memgraph version, MAGE and memory listed in the
 [prerequisites](/database/ai-ecosystem/ai-memory/get-started#prerequisites). To see all
@@ -154,6 +180,56 @@ labels and properties with `SHOW SCHEMA INFO`, start it with
 Each user on a shared Memgraph should have their own `identity.user_id`. On a
 shared Memgraph with Memgraph Enterprise, [shared spaces](/database/ai-ecosystem/ai-memory/shared-spaces)
 give each user a database of their own.
+
+## Send one agent's memory to another Memgraph
+
+By default, every agent uses the Memgraph set at the top level of the
+configuration file. A **profile** is a named set of Memgraph settings in the
+same file, and the `[agents]` table maps agents to it. Available since
+`memgraph-context-graph` 0.13.0.
+
+To move only Codex to a team's
+[shared spaces](/database/ai-ecosystem/ai-memory/shared-spaces), join with `--agent`,
+then set up Codex:
+
+```bash
+memgraph-context-graph join bolt://memgraph.example.com:7687 alice --agent codex
+memgraph-context-graph setup codex --memory-backend context-graph
+```
+
+`join --agent` writes the login into a profile named after the URL's host, with
+dots and other characters a name can't hold turned into hyphens
+(`memgraph-example-com`), or into `--profile NAME`, and maps Codex to it. Setup
+saves `memory.backend` in that profile.
+
+Without shared spaces, set the profile's login if needed, then name it in
+setup:
+
+```bash
+CONTEXT_GRAPH_PROFILE=work memgraph-context-graph config set memgraph.user alice
+CONTEXT_GRAPH_PROFILE=work memgraph-context-graph config set memgraph.password
+memgraph-context-graph setup codex --profile work --memgraph-url bolt://memgraph.example.com:7687
+```
+
+`setup codex --profile default` moves Codex back to the top level.
+
+- **What a profile holds:** `edition`, the `memgraph.*` keys and
+  `memory.backend`. A key it leaves out takes its default, not the top level's
+  value. Other settings, such as `[redact]`, are shared; `doctor` reports any
+  other key in a profile.
+- **Memory:** agents on different profiles don't share it.
+- **Commands that use the agent's profile:** the hooks, the MCP server,
+  `setup RUNTIME` and `doctor --runtime RUNTIME`. Run setup once per profile.
+  The Claude Code and Codex plugins name their agent with
+  `CONTEXT_GRAPH_AGENT`. Before `memgraph-context-graph` 0.13.1 and the Claude
+  Code and Codex plugins released with it, the `recall` and `memory` tools of
+  those plugins use the top level; run `memgraph-context-graph update`.
+- **Other commands:** they use the top level, unless `CONTEXT_GRAPH_PROFILE`
+  names a profile. `config set` then writes into that profile:
+
+  ```bash
+  CONTEXT_GRAPH_PROFILE=memgraph-example-com memgraph-context-graph config show
+  ```
 
 ## Run setup again
 
@@ -171,6 +247,7 @@ memgraph-context-graph setup codex --memgraph-url bolt://memgraph.example.com:76
 | `--memgraph-url URL` | The Memgraph to use, instead of setup's own container. |
 | `--user-id NAME` | Your user ID in the graph. The default is the configured one, then your git `user.name`. |
 | `--memory-backend BACKEND` | `context-graph` makes Context Graph the agents' memory; `native` gives memory back to the agent. |
+| `--profile NAME` | The [profile](#send-one-agents-memory-to-another-memgraph) the named agents use, created if it's new. `default` moves them back to the top level of the file. |
 | `--memgraph-container NAME` | Setup's own container, which it finds or starts. The default is `context-graph-memgraph`. |
 | `--no-viewer` | Don't install the terminal viewer. |
 | `--plan` | Print what setup would do and change nothing. |
@@ -206,9 +283,9 @@ nothing, without disconnecting the agents.
 
 ## Update Context Graph
 
-Context Graph doesn't update itself. Upgrading the packages changes the code
-the hooks run, but the plugins, hook files and Model Context Protocol (MCP)
-registrations that setup wrote stay as they were. The `update` command upgrades both in one step:
+Context Graph doesn't update itself. The `update` command upgrades the packages
+and refreshes the plugins, hook files and Model Context Protocol (MCP)
+registrations that setup wrote:
 
 ```bash
 memgraph-context-graph update
@@ -218,63 +295,87 @@ It runs these steps in order:
 
 1. **Upgrades the packages:** `memgraph-context-graph` and its connectors.
 2. **Updates the Claude Code and Codex plugins** from the Memgraph
-   marketplace, if they're installed. A plugin installed from the earlier
-   `context-graph-plugins` marketplace is moved to the Memgraph marketplace,
-   and that marketplace is removed.
+   marketplace, moving a plugin installed from the earlier
+   `context-graph-plugins` marketplace.
 3. **Rewrites the hook files and MCP registrations** of the per-project agents,
    in the current directory or the `--project-dir` directories.
 4. **Creates the indexes and constraints** in Memgraph that are missing.
-5. **Checks the setup,** the same way as `doctor`.
+5. **Adds the [refused events](#when-a-newer-context-graph-changes-the-graph)**,
+   the events your install kept while the graph refused them, to the graph,
+   with their original times.
+6. **Checks the setup,** the same way as `doctor`.
 
-Then restart running agent sessions, because a session keeps the hooks it
-started with.
+Then restart running agent sessions, which keep the hooks they started with.
 
 | Flag | What it does |
 | --- | --- |
 | `RUNTIME ...` | Update only these agents. The default is every connected agent. |
 | `--project-dir DIR` | A project whose per-project agents to update. Repeat it for more projects. The default is the current directory. |
-| `--no-upgrade` | Skip the package upgrade, and only refresh the plugins, hook files, registrations, indexes and constraints |
+| `--no-upgrade` | Skip the package upgrade, and run the other steps, including adding the refused events |
 
-`update` doesn't change your own hooks, the configuration file or the data in
-the graph, and running it twice changes nothing.
+`update` doesn't change your own hooks, the configuration file or the data
+already in the graph, and running it twice changes nothing more.
+
+If another install, such as `uv tool install sessions-graph`, holds the
+`sessions-graph` or `resources-graph` command on your `PATH`, `update` leaves
+it and says so. Remove that install and run `update` again.
+
+### When a newer Context Graph changes the graph
+
+A newer Context Graph sometimes changes how a connector's part of the graph is
+stored, as for a
+[version 2 ontology](/database/ai-ecosystem/ai-memory/graph#use-version-2-of-the-hygm-format).
+Older installs on the same graph then stop writing that part, and also stop
+reading it when the change affects reads.
+
+Their agents keep running, and two places say so:
+
+- `doctor` fails its `graph version` check with a line like
+  `this graph needs a newer Context Graph to write sessions-graph than the one installed here; run memgraph-context-graph update`.
+- The session-start note tells the agent that Context Graph is paused for that
+  part of the graph, and to ask you to run `memgraph-context-graph update`.
+
+While the graph refuses writes, the hooks keep the **refused events**, filtered
+as in [Keep text out of the graph](/database/ai-ecosystem/ai-memory/privacy#keep-text-out-of-the-graph),
+in `~/.local/state/context-graph/refused-events.jsonl` on the machine. The file
+is readable only by you. At 64 MB it stops growing, and each further event is
+dropped and logged as a `RefusedEventSpoolFull` failure in the log of failed
+recordings. Run `update` to upgrade and add the events to the graph.
 
 ### Update the plugins manually
 
-If you manage plugins yourself, update the Context Graph plugin with the
-agent's own commands. Claude Code updates the plugin in place:
+If you manage plugins yourself, update the plugin with the agent's commands.
+In Claude Code:
 
 ```bash
 claude plugin marketplace update memgraph
 claude plugin update context-graph@memgraph
 ```
 
-Codex has no update command, so refresh the marketplace and add the plugin
-again:
+Codex has no update command, so refresh the marketplace and add the plugin:
 
 ```bash
 codex plugin marketplace upgrade memgraph
 codex plugin add context-graph@memgraph
 ```
 
-Updating only the plugin doesn't upgrade the packages its hooks run. Run
-`memgraph-context-graph update` as well, or upgrade the tool with
+Then upgrade the packages the hooks run with `memgraph-context-graph update` or
 `uv tool upgrade memgraph-context-graph`.
 
 ### Codex can't load the context-graph-plugins marketplace
 
 Before `memgraph-context-graph` 0.13.1, setup installed the plugin from the
 `context-graph-plugins` marketplace, which no longer exists. `update` moves
-that install to the Memgraph marketplace. If Codex refreshed the old marketplace
-first, its plugin commands fail with an error like this, and `update` can't see
-the old install:
+that install to the Memgraph marketplace. If Codex refreshed the old
+marketplace first, its plugin commands fail with an error like this, and
+`update` can't see the old install:
 
 ```plaintext copy=false
 Error: failed to load configured marketplace snapshot(s):
 - `context-graph-plugins` at ...: marketplace root does not contain a supported manifest
 ```
 
-Remove the old plugin and marketplace, then install the plugin from the
-Memgraph marketplace with setup:
+Remove the old plugin and marketplace, then run setup:
 
 ```bash
 codex plugin remove context-graph@context-graph-plugins
@@ -300,10 +401,18 @@ answer yes:
   recordings.
 - **The tool:** the `memgraph-context-graph` command and its packages.
 
-To remove everything without questions, for example in a script:
+To remove all three without questions, for example in a script:
 
 ```bash
 memgraph-context-graph uninstall --all
+```
+
+Deleting the configuration leaves two state files behind: the
+[refused events](#when-a-newer-context-graph-changes-the-graph) and
+`graph-version.json`, the last graph version check. Delete them by hand:
+
+```bash
+rm ~/.local/state/context-graph/refused-events.jsonl ~/.local/state/context-graph/graph-version.json
 ```
 
 | Flag | What it does |

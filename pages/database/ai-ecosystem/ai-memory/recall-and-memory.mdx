@@ -25,18 +25,21 @@ JSON:
 memgraph-context-graph recall "which database did we pick for the cache?"
 ```
 
-At the start of each session, the agent also gets a short note about the
-current project, so it can continue where you left off:
+At the start of each session, the agent also gets a **session-start note**
+about the current project, so it can continue where you left off:
 
 - that the `recall` tool exists;
 - your last session in this project: its date, the agent, your first and last
   request, and the agent's last reply;
 - your first request in each of the two sessions before it.
 
+With Context Graph as the agent's [memory](#memory), the note also holds the
+memory index.
+
 Sessions from every agent count, so a session in Grok Build can continue where
 one in Codex stopped. A project is identified by its git `origin` remote, so
 all clones of a repository count as one project; without a remote, the
-directory name is used. To turn the note off:
+directory name is used. To leave your earlier sessions out of the note:
 
 ```bash
 memgraph-context-graph config set session_start.resume false
@@ -44,8 +47,8 @@ memgraph-context-graph config set session_start.resume false
 
 ### What recall returns
 
-Recall returns raw data, not an answer: the dated messages and extracted
-facts that match the question, as text. The agent passes them to its model
+Recall returns raw data, not an answer: by default, the memory files and dated
+messages that match the question, as text. The agent passes them to its model
 like any other tool result, and the model answers from them.
 
 The results
@@ -59,9 +62,19 @@ Recall combines several searches over your own sessions:
 | Memories | [Memory files](#memory) that match by meaning or by words, shown first |
 | Messages by meaning | Messages closest to the question, by vector search |
 | Messages by words | Messages that match the question's words, by text search |
-| Entities | People, projects and other entities that match, with their facts |
-| Facts | Extracted facts that match, with the messages they came from |
-| Facts about you | All facts of the types that match, for questions that count or list things |
+| Entities | People, projects and other entities that match, and the facts about them |
+| Facts | Extracted facts that match |
+| Facts about you | Facts of the types that match, for questions that count or list things |
+
+By default, matching memory files come first, then **exchanges**: each
+matching message with its neighbors in the same session, so a question stays
+with its answer.
+Entities and facts aren't shown on their own; they rank the exchanges they
+came from. For a question about a problem, such as an error, recall also adds
+exchanges that show how a problem was resolved. Memory files and exchanges
+share 6,000 tokens per space by default, and memory files take their part
+first. With `recall.packing` set to `turns`, messages and facts come back as
+separate rows instead.
 
 Entities and facts come from the
 [knowledge graph](/database/ai-ecosystem/ai-memory/graph#add-a-knowledge-graph). Before
@@ -71,7 +84,7 @@ The searches by meaning need [MAGE](/database/advanced-algorithms), which comput
 embeddings inside Memgraph. On Memgraph without MAGE, recall uses text search
 only and says so in its results.
 
-To change how many results each search returns, or to drop a search, see
+To change the searches, the number of results or the budget, see
 [Recall configuration](/database/ai-ecosystem/ai-memory/configuration#recall-configuration).
 
 ## Memory
@@ -91,11 +104,17 @@ memgraph-context-graph setup claude-code --memory-backend context-graph
 The interactive setup offers the same switch as a checkbox. When you turn it
 on, setup does three things for each agent:
 
-1. It imports the agent's existing memory, once. Claude Code's user and
-   feedback memories go to `/memories/user/` and `/memories/feedback/`, and
-   project memories go to that project's folder. Codex's memory summary
-   becomes `/memories/user/codex-memory-summary.md`. A file already in the
-   graph is never overwritten.
+1. It imports the agent's existing memory, once. A file already in the graph
+   is never overwritten.
+   - **Claude Code:** user and feedback memories go to `/memories/user/` and
+     `/memories/feedback/`, and project memories to that project's folder.
+   - **Codex:** the memory summary and `MEMORY.md` go to
+     `/memories/codex/memory-summary.md` and `/memories/codex/memory.md`.
+     Before `memgraph-context-graph` 0.12.1, the summary went to
+     `/memories/user/codex-memory-summary.md`, and it stays there.
+   - **GitHub Copilot CLI:** nothing; its memory is on GitHub.
+   - **Grok Build:** topic notes go to `/memories/grok/`, and each
+     workspace's notes to `/memories/grok/WORKSPACE/`.
 2. It turns off the agent's own memory, as listed in
    [Supported agents](/database/ai-ecosystem/ai-memory/agents#built-in-memory). Setup
    backs up each file it edits.
@@ -127,7 +146,17 @@ agent gets:
 - the full text of every file whose frontmatter has `pin: true`;
 - the name of the current project's folder.
 
-The index is built from the graph each time, so it's never out of date.
+The index is built from the graph each time. It lists the current project's
+files, then `/memories/` files imported from this project, then the rest,
+newest first within each group. If the index misses files imported before
+`memgraph-context-graph` 0.12.4, run
+`memgraph-context-graph setup RUNTIME --memory-backend context-graph` again.
+
+The whole session-start note is limited to 10,000 characters, or
+[9,000 for Codex](/database/ai-ecosystem/ai-memory/agents#differences-between-agents),
+and pinned files take at most half. When the index doesn't fit, files lower in
+the list lose their descriptions, then their paths, and the index says how many
+it left out.
 
 ### Rules for memory files
 
@@ -140,33 +169,44 @@ The index is built from the graph each time, so it's never out of date.
 
 ### Switch back
 
-To give memory back to the agent:
+To give memory back to the agents:
 
 ```bash
-memgraph-context-graph setup claude-code --memory-backend native
+memgraph-context-graph setup claude-code codex --memory-backend native
 ```
 
-For Claude Code, setup first copies the graph's memories back into Claude
-Code's auto memory, so it continues from what the graph learned:
+Name every agent that uses the graph's memory in one command, because the
+setting is shared by the agents on the same Memgraph. An agent left out keeps
+its own memory off, and a later run can't copy the memories back to it.
 
-- A project's files go to each Claude Code project folder for that project,
-  and `/memories/user/` and `/memories/feedback/` files go to every folder.
-- The graph's copy replaces an older copy there, and each folder's
-  `MEMORY.md` index is rebuilt.
-- Files that Claude Code has no folder for stay in the graph only, such as a
-  project it never opened, another agent's files, or files directly in
-  `/memories/`. Setup lists them.
+Setup copies the graph's memories back, then turns each agent's own memory on
+again. The memories stay in the graph, and recall still finds them. If
+Memgraph isn't reachable, setup changes nothing. If copying back fails for one
+agent, setup stops and keeps the graph as the memory, so you can run the
+command again.
 
-Then it turns the agent's own memory on again. The memories in the graph stay
-where they are, and recall still finds them. If Memgraph isn't reachable,
-setup changes nothing.
+- **Claude Code:** setup copies them into Claude Code's auto memory.
+  - A project's files go to the memory folder of its repository.
+  - `/memories/user/` and `/memories/feedback/` files go back to the folders
+    they were imported from, or, if written in the graph, to the repositories
+    of the sessions that wrote them.
+  - A file already there is replaced only if it's an earlier version of the
+    graph's file. Each changed folder gets its `MEMORY.md` index rebuilt.
+  - Setup lists the files it kept and those with no folder, which stay in the
+    graph only.
+- **Codex:** setup leaves each memory as a note in
+  `~/.codex/memories/extensions/ad_hoc/notes/`. Codex folds the notes into its
+  memory the next time it consolidates, while its memories are on. Setup
+  restores the Codex memory settings it changed, or, without a backup of them,
+  tells you which to turn on.
+- **GitHub Copilot CLI:** nothing is copied back. Its memory is on GitHub,
+  where only Copilot's own tool writes it.
+- **Grok Build:** nothing is copied back. Grok names each workspace's memory
+  folder by a hash only Grok can compute.
 
-Codex, GitHub Copilot CLI and Grok Build get nothing copied back, because
-their memory is generated or hosted by the agent itself.
-
-`memgraph-context-graph uninstall` also gives memory back the same way. If
-Memgraph isn't reachable, it turns the agent's memory back on with what it
-held before the switch, and warns you.
+`memgraph-context-graph uninstall` gives memory back the same way. If Memgraph
+isn't reachable, it turns the agent's memory back on with what it held before
+the switch, and warns you.
 
 ### Check for a second memory
 

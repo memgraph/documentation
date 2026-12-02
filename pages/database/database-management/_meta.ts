@@ -4,7 +4,7 @@ export default {
   "clustering": "Clustering",
   "configuration": "Configuration",
   "debugging": "Debugging",
-  "enabling-memgraph-enterprise": "Enabling Memgraph Enterprise",
+  "enterprise-license": "Enterprise license",
   "logs": "Logs",
   "monitoring": "Monitoring",
   "multi-tenancy": "Multi-tenancy",
