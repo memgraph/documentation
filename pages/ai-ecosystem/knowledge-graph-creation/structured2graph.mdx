@@ -1,15 +1,18 @@
 ---
 title: Structured2Graph
-description: Migrate a MySQL or PostgreSQL database to Memgraph with Structured2Graph, which designs the graph model by rules or with an LLM.
+description: Migrate a MySQL or PostgreSQL database to Memgraph with Structured2Graph, a CLI that designs the graph model by rules or with an LLM.
 ---
 import { Callout } from 'nextra/components'
 import {CommunityLinks} from '/components/social-card/CommunityLinks'
 
 # Structured2Graph
 
-Structured2Graph migrates a relational database, MySQL or PostgreSQL, to Memgraph.
-It reads the relational schema, proposes a graph model, lets you review and
-change it, migrates the data and validates the result.
+Structured2Graph is a command-line tool that migrates a relational database,
+MySQL or PostgreSQL, to Memgraph. It reads the relational schema, proposes a
+graph model, lets you review and change it, copies the data and validates the
+result. On Memgraph 3.13 and later, copying the data needs a Memgraph
+Enterprise license; writing a [mapping file](#write-a-mapping-file-instead)
+doesn't.
 
 Structured2Graph can design the graph model in two ways:
 
@@ -38,19 +41,45 @@ reports the result.
 
 ## Prerequisites
 
-You need a running PostgreSQL or MySQL database to migrate, and Memgraph
-started with schema tracking enabled. To install Memgraph, see [Install
-Memgraph](/getting-started/install-memgraph). To start it in Docker with
-schema tracking:
+To migrate, you need:
+
+- A running PostgreSQL or MySQL database.
+- Memgraph MAGE, started with schema tracking enabled. On Memgraph 3.13 and
+  later, MAGE also needs a [Memgraph Enterprise
+  license](/database-management/enabling-memgraph-enterprise).
+
+Memgraph copies the data itself, with the
+[`cross_database`](/advanced-algorithms/available-algorithms/cross_database)
+module, which ships with MAGE and needs an Enterprise license since Memgraph
+3.13. To start MAGE in Docker with a license and schema tracking:
 
 ```bash
-docker run -p 7687:7687 memgraph/memgraph --schema-info-enabled=true
+docker run -p 7687:7687 \
+  -e MEMGRAPH_ORGANIZATION_NAME=YOUR_ORGANIZATION_NAME \
+  -e MEMGRAPH_ENTERPRISE_LICENSE=YOUR_ENTERPRISE_LICENSE \
+  memgraph/memgraph-mage --schema-info-enabled=true
 ```
 
-<Callout type="warning">
-Start Memgraph with `--schema-info-enabled=true`. Without it, Structured2Graph can't
+Replace `YOUR_ORGANIZATION_NAME` and `YOUR_ENTERPRISE_LICENSE` with the values
+of your license. Without `--schema-info-enabled=true`, Structured2Graph can't
 read the graph schema to validate the migration.
-</Callout>
+
+If Memgraph has no `cross_database` procedure for the source database, because
+it isn't MAGE or has no license, Structured2Graph stops before it changes
+anything in Memgraph and exits with code 1. For a PostgreSQL source, the error
+starts with:
+
+```plaintext copy=false
+Memgraph has no cross_database.postgresql procedure, so it can't copy data from the source database.
+```
+
+[Mapping mode](#write-a-mapping-file-instead) needs no license and no Memgraph.
+
+Because Memgraph copies the data, Memgraph has to reach the SQL database
+itself. Structured2Graph passes the source host to Memgraph and rewrites
+`localhost` and `127.0.0.1` to `host.docker.internal`, which works when
+Memgraph runs in Docker Desktop. On Linux, or when Memgraph runs elsewhere, set
+[`SQL2MG_SOURCE_HOST`](#configuration) to an address Memgraph can reach.
 
 ## Installation
 
@@ -95,6 +124,10 @@ MEMGRAPH_USERNAME=
 MEMGRAPH_PASSWORD=
 MEMGRAPH_DATABASE=memgraph
 
+# Where Memgraph finds the source database (optional)
+# SQL2MG_SOURCE_HOST=postgres
+# SQL2MG_SOURCE_PORT=5432
+
 # LLM API Keys (for AI-powered features)
 # Only provide the key for your chosen provider
 OPENAI_API_KEY=sk-...          # For GPT models
@@ -110,6 +143,18 @@ OPENAI_API_KEY=sk-...          # For GPT models
 [`.env.example`](https://github.com/memgraph/ai-toolkit/blob/main/agents/structured2graph/.env.example)
 in the AI Toolkit repository lists every variable, and you can copy it as a
 starting point.
+
+If the address Memgraph uses to reach the source database differs from the
+one Structured2Graph uses, set `SQL2MG_SOURCE_HOST` and `SQL2MG_SOURCE_PORT`.
+Without them, Memgraph uses the source host (with `localhost` rewritten as
+described in [Prerequisites](#prerequisites)) and the source port. For example,
+when Memgraph and the source database run in Docker on the same network, set
+`SQL2MG_SOURCE_HOST` to the database's container name and `SQL2MG_SOURCE_PORT`
+to its port inside the container. Both are available since Structured2Graph
+0.5.0.
+
+Since Structured2Graph 0.5.0, `MEMGRAPH_USER` works as well as
+`MEMGRAPH_USERNAME`. If both are set, `MEMGRAPH_USERNAME` is used.
 
 You can also set the migration defaults `SQL2MG_MODE`, `SQL2MG_STRATEGY`,
 `SQL2MG_META_POLICY` and `SQL2MG_LOG_LEVEL` in `.env`. Variables already set in
@@ -133,12 +178,20 @@ structured2graph --mode automatic --strategy deterministic
 
 Without `--mode` and `--strategy`, `structured2graph` asks for both.
 
-The agent will:
-1. Validate your environment and database connections
-2. Analyze the source database schema
-3. Generate a complete graph model
-4. Execute the migration
-5. Validate the results
+Structured2Graph:
+1. Validates your environment and database connections
+2. Analyzes the source database schema
+3. Generates a complete graph model
+4. Executes the migration
+5. Validates the results
+
+If a step fails, or a query that copies nodes or relationships fails,
+`structured2graph` exits with code 1. A failed index or constraint query is
+logged as a warning, and the validation report doesn't change the exit code.
+The report lists a missing property or relationship as `CRITICAL`, or as `INFO`
+when its source column is `NULL` in every row. Before Structured2Graph 0.5.0,
+`structured2graph` exited with code 0 when queries failed, and the report
+listed empty source columns as `CRITICAL`.
 
 In automatic mode, Structured2Graph asks you nothing. The mode (`--mode` or
 `SQL2MG_MODE`) sets how much you review, and the strategy (`--strategy` or
@@ -157,15 +210,15 @@ structured2graph --mode incremental
 Incremental mode needs an LLM API key even with the deterministic strategy,
 because it uses the LLM to apply the changes you describe.
 
-The agent will:
-1. Analyze the source database schema
-2. Generate an initial graph model
-3. Present each table's proposed transformation for review
-4. Allow you to accept, skip, or modify each table's mapping
-5. After reviewing all tables, optionally enter a refinement loop for final
+Structured2Graph:
+1. Analyzes the source database schema
+2. Generates an initial graph model
+3. Presents each table's proposed transformation for review
+4. Lets you accept, skip, or modify each table's mapping
+5. After reviewing all tables, optionally enters a refinement loop for final
    adjustments
-6. Execute the migration
-7. Validate the results
+6. Executes the migration
+7. Validates the results
 
 This is predictable and repeatable flow so you can iteratively improve the graph
 model before migration. Each table is processed one at a time, and you have full
@@ -176,21 +229,22 @@ accept them as-is, skip the table entirely, or modify the mapping details.
 
 ### Interactive migration with LLM
 
-Use LLM-powered modeling for AI driven design:
+Let an LLM design the graph model:
 
 ```bash
 structured2graph --mode automatic --strategy llm
 ```
 
-The agent auto-detects which LLM provider to use based on available API keys. In
-this strategy, the agent will:
-1. Analyze your SQL schema semantically using LLM
-2. Generate an initial graph model with AI-optimized design
-3. Execute the migration
-4. Validate the results
+Structured2Graph picks the LLM provider from the available API keys (see
+[provider selection](#provider-selection)). With this strategy, it:
+1. Analyzes your SQL schema with the LLM
+2. Generates an initial graph model
+3. Drops, with a warning, any property, relationship, index or constraint that
+   uses a column the source database doesn't have
+4. Executes the migration
+5. Validates the results
 
-Keep in mind that in this mode, the entire migration is still automatic and LLM
-driven. 
+The migration still runs without asking you anything.
 
 ### Incremental migration with review
 
@@ -212,6 +266,63 @@ control to review and refine each table's mapping before migration. After each
 modification, the LLM will try to regenerate based on your feedback and
 validation errors to improve the model iteratively.
 
+## How tables become the graph model
+
+Before either strategy designs the model, Structured2Graph decides which tables
+are join tables and folds partitions into their parent table. The deterministic
+strategy then builds the model by these rules:
+
+- **Tables:** each table becomes a node label, and its columns become
+  properties. A primary key becomes a uniqueness constraint, with one
+  constraint for a composite key.
+- **Foreign keys:** each foreign key becomes a relationship from the table that
+  holds the key to the table it references, such as `ADDRESS_TO_CITY`. When a
+  table has two foreign keys to the same table, each relationship type is named
+  after its column, such as `FILM_TO_LANGUAGE` and `FILM_TO_ORIGINAL_LANGUAGE`.
+- **Join tables:** a join table becomes a relationship between the tables it
+  links, instead of a node. A table is a join table when it has at least two
+  foreign keys, mostly foreign key or metadata columns (such as `created_at`),
+  no primary key column other than those foreign keys or `id`, and no other
+  table references it.
+- In the Pagila sample database, `film_actor` becomes `FILM_ACTOR`
+  relationships between `Actor` and `Film` nodes. `inventory` stays a node,
+  because it has its own key and `rental` references it.
+- **Partitioned tables:** a PostgreSQL partitioned table becomes one node
+  label, with the foreign keys of its partitions. The partitions get no labels
+  of their own.
+
+Before Structured2Graph 0.5.0:
+
+- Join tables were migrated as relationships between the wrong nodes.
+- Tables with their own key, such as `inventory`, could become relationships.
+- Each partition got a label of its own.
+- Two foreign keys to the same table shared one relationship type.
+- A composite primary key became one uniqueness constraint per column.
+
+## Write a mapping file instead
+
+With `--mapping`, Structured2Graph writes the graph model as a mapping file
+instead of migrating, then starts an interactive editor in the terminal, where
+`/edit` opens the file in your editor:
+
+```bash
+structured2graph --mapping mapping.json --mode automatic --strategy deterministic
+```
+
+Mapping mode reads only the source database: it needs no Memgraph and no
+license. The mapping file is a Memgraph Zero graph definition over the SQL
+tables, which you load with
+[`CREATE GRAPH <name> FROM FILE '<path>'`](/memgraph-zero/memgql/reference#graph-management-query-syntax).
+If the file already exists, Structured2Graph opens it for editing without
+reading the database.
+
+## Limitations
+
+- Structured2Graph doesn't clear Memgraph before it copies the data, and
+  `--meta-graph reset` doesn't either. To migrate the same database again from
+  scratch, clear Memgraph first; otherwise the new graph is added to the old
+  one.
+
 ## CLI reference
 
 ### Command-line options
@@ -224,13 +335,9 @@ validation errors to improve the model iteratively.
 | `--model` | `LLM_MODEL` | Specific model name | provider default |
 | `--meta-graph` | `SQL2MG_META_POLICY` | `auto`, `skip`, or `reset` | `auto` |
 | `--log-level` | `SQL2MG_LOG_LEVEL` | `CRITICAL`, `ERROR`, `WARNING`, `INFO`, `DEBUG` or `NOTSET` | `INFO` |
-| `--mapping PATH` | _(none)_ | Write a mapping JSON file at `PATH` instead of migrating, then open it for editing. An existing file opens directly. | none |
+| `--mapping PATH` | _(none)_ | Write a [mapping file](#write-a-mapping-file-instead) at `PATH` instead of migrating, then open it for editing. An existing file opens directly. | none |
 | `--connector NAME` | _(none)_ | Memgraph Zero connector name to set on every element of the mapping | the only registered connector |
 | `--editor CMD` | `EDITOR` or `VISUAL` | Editor that opens the mapping file, such as `nano`, `vim` or `'code --wait'` | `EDITOR`, then `VISUAL`, then `vi` |
-
-The mapping file is a Memgraph Zero graph definition over the SQL tables, which
-you load with
-[`CREATE GRAPH <name> FROM FILE '<path>'`](/memgraph-zero/memgql/reference#graph-management-query-syntax).
 
 ### Usage examples
 
@@ -263,7 +370,7 @@ structured2graph \
 
 ### Provider selection
 
-The agent selects the provider in this order:
+Structured2Graph selects the provider in this order:
 
 1. The `--provider` option.
 2. The `LLM_PROVIDER` environment variable.
