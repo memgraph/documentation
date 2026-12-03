@@ -159,8 +159,8 @@ spikes during data import because each time data is changed Memgraph creates
 But `Deltas` also require memory, especially when
 there are a lot of changes (for example, during import with the `LOAD CSV`
 clause). Each `Delta` object is 56B, and a write creates one or more of them for
-each node or relationship it changes. With allocator overhead, each retained
-`Delta` held about 70B to 355B; setting a property costs the most. By
+each node or relationship it changes. A `Delta` for a property change also
+keeps a copy of the old value. By
 switching the storage mode to `IN_MEMORY_ANALYTICAL` mode disables the creation of `Deltas` thus drastically speeding up import with lower memory
 consumption - up to 6 times faster import and less memory consumption.
 
@@ -487,10 +487,11 @@ The formula leaves out:
 - labels beyond the first two on a node,
 - properties larger than 11B in total on a node or relationship.
 
-The cost of a relationship depends on node degree. The measurements used test graphs
-where every node had the same degree, from 1 to 10. At rest, a relationship took
-from 106B to 181B with properties on edges, and from 48B to 86B without.
-The formula's 140B and 80B are planning values within these ranges.
+A node takes about 107B. A relationship takes about 59B for its `Edge` object,
+plus 48B to 96B for its two adjacency list entries, depending on how full the
+nodes' adjacency lists are. That is about 107B to 155B per relationship with
+properties on edges, and 48B to 96B without. The formula's 140B and 80B are
+planning values within these ranges.
 
 A graph restarted from a snapshot uses less memory, because recovery sizes
 adjacency lists exactly. For the details, see
@@ -520,16 +521,12 @@ $
 To check it, load the dataset into Memgraph started with the packaged configuration.
 Run `FREE MEMORY`, because memory freed by a large write stays counted until it is purged.
 Then read `graph_memory_tracked` from `SHOW STORAGE INFO ON CURRENT DATABASE`.
-On Memgraph 3.14 on 64-bit Linux, it reads about 93.7MiB.
-
-The same graph reads less in other setups:
-
-- after a restart that recovers the graph from a snapshot, about 80.6MiB;
-- with `--storage-properties-on-edges=false`, about 55.3MiB.
+On Memgraph 3.14 on 64-bit Linux, it reads about 93.7MiB. After a restart that
+recovers the graph from a snapshot, it reads about 80.6MiB.
 
 `graph_memory_tracked` counts the memory held by the database's storage, without query memory.
-`memory_res` in `SHOW STORAGE INFO` is the resident memory of the whole process.
-It is about 59MiB on an empty instance and grows by about 107MiB when the dataset is loaded.
+`memory_res` in `SHOW STORAGE INFO` is the resident memory of the whole process,
+so it is higher.
 
 ### The calculation in detail
 
@@ -542,6 +539,18 @@ For the latest and most precise memory layout please clone
 [pahole](https://github.com/PhilArmstrong/pahole-gdb) to discover accurate
 information.
 </Callout>
+
+Three rules turn the object sizes below into memory use:
+
+- **Allocator size classes:** Memgraph allocates memory with jemalloc, which
+  rounds each allocation up to a size class: 8B, 16B, 32B, 48B, 64B, 80B, 96B,
+  112B, 128B, then four classes per doubling (160B, 192B, 224B, 256B, 320B, and
+  so on).
+- **`SkipList` nodes:** nodes, `Edge` objects and index entries live in
+  [`SkipList`](#skiplist-memory-layout) nodes whose size varies at random, so
+  their cost is an average over the size classes.
+- **Growing lists:** adjacency lists and label buffers double their capacity
+  when they fill up, so part of their capacity is unused.
 
 Every write creates `Delta` objects that keep the previous version of the
 changed node or relationship. A `Delta` object exists only while a transaction
@@ -563,21 +572,20 @@ Each `Delta` object has exactly **56B**.
 A write creates one delta for each new node, plus one for each label or
 property it sets. Each new relationship gets one delta on each of its nodes,
 plus one for the relationship itself when `--storage-properties-on-edges` is
-`true`. The memory held per retained delta was about 70B for nodes, labels
-and relationships. It was about 355B when setting a property; that delta also
-keeps a copy of the old value.
+`true`. A delta for a property change also keeps a copy of the property's old
+value, so it takes 56B plus the size of that value.
 
 {<h4 id="vertex-memory-layout" className="custom-header"> <code>Vertex</code> memory layout </h4>}
 
 Each `Vertex` object has **80B**. Together with its
-[`SkipList`](#skiplist-memory-layout) overhead, a node without properties and
-with up to two labels takes about **108B** at rest, with no `Delta` objects.
+[`SkipList`](#skiplist-memory-layout) node, a node without properties and with
+up to two labels takes about **107B** at rest, with no `Delta` objects.
 
 The first two labels are stored inside the `Vertex` object and take no extra
 memory. From the third label on, all labels move to a separate buffer with 4B
 per label, whose capacity doubles as labels are added. Three or four labels
-take **16B**, five to eight labels take **32B** (about 36B measured), and nine
-to sixteen labels take **64B** (about 68B measured).
+take **16B**, five to eight labels take **32B**, and nine to sixteen labels
+take **64B**.
 
 After a restart from a snapshot, the label buffer fits the exact number of
 labels. A node with nine labels then takes 48B for them instead of 64B.
@@ -585,25 +593,23 @@ labels. A node with nine labels then takes 48B for them instead of 64B.
 {<h4 id="edge-memory-layout" className="custom-header"> <code>Edge</code> memory layout </h4>}
 
 Each relationship has a **24B** entry in its start node's outgoing list and
-another in its end node's incoming list, **48B** in total. The lists
-double their capacity as they grow, so adjacency takes 48B to about 96B per
-relationship, depending on node degree. At rest, relationships have no
-`Delta` objects.
+another in its end node's incoming list, **48B** in total. A list doubles its
+capacity when it fills up, so a node with 5 outgoing relationships has room for
+8, and the list takes 192B where 5 entries need 120B. Adjacency therefore takes 48B to
+96B per relationship, depending on how full the lists are. When Memgraph
+recovers the graph from a snapshot, it sizes each list exactly. At rest,
+relationships have no `Delta` objects.
 
 With `--storage-properties-on-edges=true`, Memgraph also creates a **32B**
 `Edge` object for each relationship and places it inside the edge `SkipList`.
-That adds the `SkipListNode` overhead described below, 24B on average before
-allocator rounding. In test graphs where every node had the same degree, the
-`Edge` object measured about 58B per relationship at degrees 1 and 2. At
-degrees 3 to 10, it measured 70B to 104B.
+Its `SkipList` node takes about **59B** on average, whatever the node degree.
 
 With `--storage-properties-on-edges=false`, there is no `Edge` object. The
 flag defaults to `false` in the Memgraph binary, and the configuration
 file shipped with the packages sets it to `true`. The [lightweight
 edges](#lightweight-edges) mode (`--storage-light-edge`) removes the
-`SkipList` container and pool-allocates `Edge` objects directly. In a test
-graph where every node had one relationship each way, that saved about
-**27B** per relationship.
+`SkipList` container and allocates each 32B `Edge` object directly, which
+saves about **27B** per relationship.
 
 {<h4 id="skiplist-memory-layout" className="custom-header"> <code>SkipList</code> memory layout </h4>}
 
@@ -617,8 +623,16 @@ The number of **next_pointers** is random. Each object gets at least one, and
 each further one with probability 1/2 (a geometric distribution), up to 32.
 That is two on average (take a look at [the source
 code](https://github.com/memgraph/memgraph/blob/master/src/utils/skip_list.hpp)
-for details). A `SkipListNode` therefore adds 24B on average, or about 28B for
-a node once the allocator rounds the allocation up.
+for details). A `SkipListNode` therefore adds 24B on average before the
+allocator rounds each allocation up to its size class. Averaged over the size
+classes, each object costs:
+
+| Object in the `SkipList`        | Object size | `SkipListNode` with two pointers | Average allocation |
+|---------------------------------|-------------|----------------------------------|--------------------|
+| `Vertex`                        | 80B         | 104B                             | about 107B         |
+| `Edge`                          | 32B         | 56B                              | about 59B          |
+| `LabelIndex::Entry`             | 16B         | 40B                              | about 43B          |
+| `LabelPropertyIndex::Entry` (one property) | 56B | 80B                          | about 85B          |
 
 {<h4 id="index-memory-layout" className="custom-header"> Index memory layout </h4>}
 
@@ -635,7 +649,7 @@ Objects of both types are placed into the `SkipList`.
 - Each `SkipListNode` has an additional **8B** for each of its **next_pointers**, two on average.
 
 With allocator rounding, a label index uses about **43B** per node that has the label.
-A label-property index on one property uses about **86B** per node that has both the label and the property.
+A label-property index on one property uses about **85B** per node that has both the label and the property.
 Other nodes add no entries to the index.
 
 {<h4 id="properties" className="custom-header"> Properties </h4>}
@@ -670,16 +684,17 @@ All properties of a node or relationship share one property store.
 Its memory cost depends on the total encoded size of those properties:
 
 - **11B or less in total:** the properties are stored inside the node or relationship object, with no separate allocation.
-  Measured, this adds about 4B per node and nothing per relationship.
 - **More than 11B in total:** Memgraph stores the properties in a separate buffer.
-  Each buffer allocation requests the encoded size rounded up to a multiple of 8B, and the allocator then rounds that up to its size classes.
+  Each buffer allocation requests the encoded size rounded up to a multiple of 8B, and the allocator then rounds that up to its size class.
+  Removing a property shrinks the buffer only when the remaining properties fit into two thirds of it.
 
 The 11B limit applies to the sum of all properties, not to each one.
 For example, two small integers (3B + 3B) stay inside the object, while four (12B) move to a separate buffer.
 A string of n ASCII characters encodes to n + 3 bytes, so a single string of up to 8 characters stays inside.
 
-A single 16-character string property (19B encoded) adds about **36B** per node and about **32B** per relationship.
-A 13-character string (16B encoded) adds about 20B per node, not 13B.
+For example, a single 16-character string property (19B encoded) requests 24B,
+which the allocator rounds up to **32B**. A 13-character string (16B encoded)
+takes a 16B buffer.
 
 Users can additionally inspect the encoded size of a property in bytes using the [propertySize()](/querying/functions#scalar-functions) function.
 It returns the encoded size, not the memory the property uses.
@@ -716,49 +731,44 @@ relationships have no properties.
 A stored graph at rest has no `Delta` objects, so the formulas below leave them
 out.
 
-Each node costs about 108B at rest: the 80B `Vertex` object plus about 28B of
-`SkipList` node overhead. A node stores its first two labels inside the `Vertex`
-object, so one label adds nothing. The formula for nodes is:
+Each node costs about 107B at rest: its 80B `Vertex` object in a `SkipList`
+node. A node stores its first two labels inside the `Vertex` object, so one
+label adds nothing. The formula for nodes is:
 
 $\texttt{NumberOfNodes} \times (\texttt{Vertex} + \texttt{SkipListNode} + \texttt{next\_pointers}).$
 
 When the values are included, the calculation is:
 
-$21,732 \times 108\text{B} = 2,347,056\text{B}.$
+$21,732 \times 107\text{B} = 2,325,324\text{B}.$
 
-Properties that take 11B or less in total stay inside the node and add about 4B.
-Larger properties move to a separate buffer. Each allocation requests the encoded
-size rounded up to a multiple of 8B, and the allocator rounds that to its size class.
+Properties that take 11B or less in total stay inside the node. Larger ones get
+a buffer of the encoded size rounded up to a multiple of 8B, then to the
+allocator's size class. Names average 17.4B encoded on `Hero` and 20.2B on
+`Comic` nodes, and each `ComicSeries` node's `title` and `publishYear` take
+36.2B on average. Most nodes therefore get a 16B, 32B or 48B buffer.
 
-Names average 14.36 characters on `Hero` and 17.24 on `Comic` nodes. Their
-average encoded size is 17.4B on `Hero` and 20.2B on `Comic` nodes. The names
-of 1,860 `Hero` and 1,607 `Comic` nodes are 11B or less, so those 3,467 nodes
-cost about 4B each. The other 15,681 nodes are approximated at 36B each, the
-measured cost of properties that take 17B to 32B encoded, which covers 10,439 of
-them.
+The dataset file also gives every node a temporary `__mg_id__` property and
+removes it at the end. A buffer shrinks only when the remaining properties fit
+into two thirds of it, so many nodes keep the larger buffer. Adding up the
+buffer of every node gives:
 
-Each `ComicSeries` node's `title` and `publishYear` take 36.2B encoded on
-average, so they never fit inside the node. Rounded up to 40B, that buffer
-takes an estimated 48B allocation. The properties then take approximately:
-
-$3,467 \times 4\text{B} + 15,681 \times 36\text{B} + 2,584 \times 48\text{B} = 13,868\text{B} + 564,516\text{B} + 124,032\text{B} = 702,416\text{B}.$
+$\texttt{properties} \approx 634,000\text{B}.$
 
 With `--storage-properties-on-edges=true`, the setting in the packaged
 configuration, each relationship gets a 32B `Edge` object even without
-properties. The `Edge` sits in a `SkipList` node of about 56B on average. Each relationship
-also has two 24B adjacency entries: one in the start node's outgoing list and
-one in the end node's incoming list.
+properties. Its `SkipList` node takes about 59B on average:
 
-Adjacency lists double their capacity as they grow, so the cost depends on node
-degree. Measured at rest with node degrees from 1 to 10, a relationship takes 106B to
-181B in total. Using
-140B as a planning value, the formula is:
+$682,943 \times 59\text{B} = 40,293,637\text{B}.$
 
-$\texttt{NumberOfRelationships} \times 140\text{B}.$
+Each relationship also has two 24B adjacency entries: one in the start node's
+outgoing list and one in the end node's incoming list. Each list holds 24B for
+every relationship it has room for, which is the node's degree rounded up to a
+power of two, and the allocator rounds that up to its size class. Adding up
+every node's outgoing and incoming list gives:
 
-There are 682,943 relationships in the Marvel dataset, so the calculation is:
+$\texttt{adjacency} = 46,776,352\text{B},$
 
-$682,943 \times 140\text{B} = 95,612,020\text{B}.$
+about 68.5B per relationship.
 
 Next, `Hero`, `Comic` and `ComicSeries` labels have label indexes. A label
 index has one entry per node with that label, and nodes without the label add
@@ -777,7 +787,7 @@ A label-property index has entries only for nodes with both the label and the
 property. Property `name` is indexed on `Hero` and `Comic` nodes, while
 property `title` is indexed on `ComicSeries` nodes. Each single-property entry
 is a 64B `SkipListNode<LabelPropertyIndex::Entry>` plus its next pointers,
-about 86B in total, also for string values.
+about 85B in total, also for string values.
 
 Here is the formula:
 
@@ -786,15 +796,16 @@ $\texttt{NumberOfIndexedNodes} \times (\texttt{SkipListNode<LabelPropertyIndex::
 Every node has its indexed property, so the three label-property indexes hold
 21,732 entries in total:
 
-$21,732 \times 86\text{B} = 1,868,952\text{B}.$
+$21,732 \times 85\text{B} = 1,847,220\text{B}.$
 
 The total is:
 
-$2,347,056\text{B} + 702,416\text{B} + 95,612,020\text{B} + 934,476\text{B} + 1,868,952\text{B} = 101,464,920\text{B} \approx 96.8\text{MiB}.$
+$2,325,324\text{B} + 634,000\text{B} + 40,293,637\text{B} + 46,776,352\text{B} + 934,476\text{B} + 1,847,220\text{B} \approx 92,811,000\text{B} \approx 88.5\text{MiB}.$
 
 After loading the dataset and running `FREE MEMORY`, `graph_memory_tracked` in
-`SHOW STORAGE INFO ON CURRENT DATABASE` reads about 93.7MiB. The estimate is
-about 3% higher.
+`SHOW STORAGE INFO ON CURRENT DATABASE` reads about 93.7MiB, about 6% more.
+The tracker counts the memory pages the allocator holds for the database, which
+is more than the sum of the objects in them.
 
 Bear in mind the number can vary because objects can have higher overhead due to
 the additional data.
