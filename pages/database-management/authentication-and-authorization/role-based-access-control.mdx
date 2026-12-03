@@ -586,6 +586,24 @@ The result has three columns: `privilege`, `effective` and `description`. The
 `effective` column shows `GRANT`, `STRONG DENY` or `WEAK DENY`. Before
 Memgraph 3.15, it showed `DENY` for every deny.
 
+Rows for [label, edge-type and property
+permissions](#fine-grained-access-control) differ for roles and users:
+
+- **For a role:** each row lists the role's own entries.
+- **For a user:** each row shows the result on the queried database, combining
+  the user's own entries with those of every role the user holds there. The
+  `description` column says what the user's own entries and the user's roles
+  resolve to, such as
+  `PROPERTY PERMISSION WEAKLY DENIED TO USER, PROPERTY PERMISSION GRANTED TO ROLE`.
+  Entries on one rule that have the same result and description share a row.
+
+In the `description` column, `WEAKLY DENIED` means a weak deny and `DENIED` a
+strong one.
+
+Before Memgraph 3.15, the label, edge-type and property rows for a user listed
+the entries of the user and of each role separately, and property rows included
+roles that don't cover the queried database.
+
 In multi-tenant environments, privileges can differ depending on the target
 database. The SHOW PRIVILEGE query can be expanded to show privileges on
 specific databases as the following:
@@ -1003,9 +1021,16 @@ These commands return the aggregated privileges (including label-based and
 property-based permissions) for the user or role in the specified database
 context.
 
-A grant, a strong deny and a weak deny on the same label, edge type or property
-each get their own row, even when one of them wins. Privileges such as `CREATE`
-keep one row each, showing the result.
+For a user, each label, edge-type and property row shows the result for one
+rule, as described in [show privileges](#show-privileges). The user's roles
+count together, so a role's weak deny that another role's grant overrides
+isn't named on the user's row. `SHOW PRIVILEGES FOR` that role lists it.
+
+A row shows the result for its own rule. A node can match several rules, and
+access to it combines all of them, so a node's access can differ from what one
+rule's row says. A weak deny can show as `WEAK DENY` on its own row and still be
+overridden by a grant on another rule. See [merging property permissions](#merging-property-permissions)
+for an example.
 
 **Note**:
 - For **users**: In multi-tenant environments, you must specify the database
@@ -1235,6 +1260,27 @@ When `eve` runs `MATCH (e:Employee) RETURN e.name, e.salary;`, the result is
 `READ {salary}` on a rule that matches the node. The grant must name the
 property: a `{*}` grant doesn't override the weak deny. A `{salary}` grant on
 `:Employee, :Contractor` does, because that rule matches every `:Employee` node.
+
+The `SHOW PRIVILEGES` query for `frank` shows the result. The `engineer` role's weak deny
+is overridden, so `{*}` and `{salary}` share one row:
+
+```cypher
+SHOW PRIVILEGES FOR frank;
+```
+
+```plaintext copy=false
++----------------------------------------------------------------------+----------------------------------------------------------------------+----------------------------------------------------------------------+
+| privilege                                                            | effective                                                            | description                                                          |
++----------------------------------------------------------------------+----------------------------------------------------------------------+----------------------------------------------------------------------+
+| "MATCH"                                                              | "GRANT"                                                              | "GRANTED TO ROLE"                                                    |
+| "READ ON NODES CONTAINING LABELS :Employee MATCHING ANY"             | "GRANT"                                                              | "LABEL PERMISSION GRANTED TO ROLE"                                   |
+| "READ {*, salary} ON NODES CONTAINING LABELS :Employee MATCHING ANY" | "GRANT"                                                              | "PROPERTY PERMISSION GRANTED TO ROLE"                                |
++----------------------------------------------------------------------+----------------------------------------------------------------------+----------------------------------------------------------------------+
+```
+
+If `hr` grants `{salary}` on `:Employee, :Contractor` instead, `frank` still
+reads `salary`, but the `:Employee` rule's row shows `WEAK DENY`, because the
+grant is on another rule with a row of its own.
 
 Global property permissions (granted on `{*}`) act as a per-property fallback.
 For each property access check, the resolution order is:
