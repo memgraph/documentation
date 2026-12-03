@@ -11,7 +11,8 @@ Memgraph allows you to export all the data from the database, or results from an
 
 Export database to the following file formats:
 - [CYPHERL using Memgraph Lab](/memgraph-lab/getting-started#data-migration)
-- [JSON using the `export_util.json` procedure](/advanced-algorithms/available-algorithms/export_util) from MAGE - graph algorithms and modules library.
+- [JSON using the `export_util.json` procedure](/advanced-algorithms/available-algorithms/export_util) from MAGE - graph algorithms and modules library, in the format `import_util.json` reads back into Memgraph.
+- [JSON for other systems to read, using the `export` module](/advanced-algorithms/available-algorithms/export) from MAGE.
 
 You can also export data to Elasticsearch and enable continuous data
 synchronization using the [`elasticsearch_synchronization` query
