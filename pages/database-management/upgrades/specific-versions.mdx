@@ -41,6 +41,67 @@ to start because of it, start it without `--system-user-internal-hash-file`,
 rename the user or role on MAIN, and restart the REPLICA with the flag once
 the change has replicated.
 
+## v3.15 - Profile assignments with uppercase letters
+
+Memgraph stores usernames in lowercase. Before Memgraph 3.15, profile commands
+matched the username exactly as written, so a [user
+profile](/database-management/authentication-and-authorization/user-profiles)
+assigned with uppercase letters, such as `SET PROFILE FOR Alice TO p1`, never
+applied to the user `alice`. Memgraph 3.15 ignores the letter case in profile
+commands, so these profiles now apply. After the upgrade, a user can hit
+session or memory limits they didn't hit before.
+
+### Before upgrading
+
+Run `SHOW USERS FOR PROFILE` for each profile and look for:
+
+- **Usernames with uppercase letters**, such as `Alice` in `p1`. After the
+  upgrade, `p1` applies to `alice`. If that isn't wanted, run `CLEAR PROFILE
+  FOR Alice`.
+- **One user listed under several spellings**, such as `alice` in `p1` and
+  `Alice` in `p2`. Memgraph 3.15 can apply only one of these profiles, so pick
+  one before upgrading:
+  1. Run `CLEAR PROFILE FOR` with each spelling that has uppercase letters,
+     written exactly as listed, such as `CLEAR PROFILE FOR Alice`. The older
+     release matches only the exact spelling, so `SET PROFILE FOR alice` alone
+     leaves `Alice` in `p2`.
+  2. Run `SET PROFILE FOR alice TO p1` with the lowercase username and the
+     profile the user should have.
+
+In a replicated cluster, run these commands on MAIN.
+
+### Replicated clusters
+
+Upgrade the instances in the [standard
+order](/database-management/clustering/high-availability/how-high-availability-works#in-service-software-upgrade-issu):
+REPLICAs first, then MAIN, then the coordinator followers, and the coordinator
+leader last. Until MAIN is upgraded, upgraded REPLICAs already apply profiles
+the 3.15 way while MAIN still applies them the old way. For a user listed under
+several spellings, an upgraded REPLICA can apply a different profile than MAIN.
+Memgraph doesn't report or log this difference.
+
+To avoid it:
+
+- Settle every user listed under several spellings on MAIN, as described
+  above, before upgrading the first REPLICA.
+- Until MAIN is upgraded, write usernames in lowercase in profile commands. A
+  new assignment such as `SET PROFILE FOR ALICE TO p2` lists the user under a
+  second spelling again.
+
+Once MAIN is upgraded, REPLICAs apply the same profiles as MAIN again.
+
+### If you upgraded without settling a user
+
+The instance still starts. It logs an error for each user listed under several
+spellings, such as `User 'alice' is assigned to profiles p1, p2 under different
+spellings`, and applies the profile that lists the lowercase spelling. If no
+profile lists it, the instance applies one of the profiles.
+
+To choose the profile, run `SET PROFILE FOR alice TO p1`, or remove the user
+from every profile with `CLEAR PROFILE FOR alice`. The choice persists across
+restarts. `UPDATE PROFILE` doesn't settle the user. Afterwards,
+`SHOW USERS FOR PROFILE` lists the user only under the profile that applies.
+
 ## v3.14 - Profile changes in transactions
 
 Memgraph 3.14 refuses [user
