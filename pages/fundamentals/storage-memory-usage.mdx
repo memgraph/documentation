@@ -484,18 +484,26 @@ The [Storage memory calculator](https://memgraph.com/storage-calculator) uses
 its own per-object constants, so its result can differ from this formula.
 </Callout>
 
-For the [Marvel Comic Universe Social Network
+Let's test this formula on the [Marvel Comic Universe Social Network
 dataset](https://download.memgraph.com/datasets/marvel-cinematic-universe/cypherl/dataset.cypherl.gz),
-also available in Memgraph Lab, with 21,732 nodes and 682,943 relationships:
+which is also available as a dataset inside Memgraph Lab and contains 21,732
+vertices and 682,943 edges.
 
-$21,732 \times 110\text{B} + 682,943 \times 140\text{B} = 98,002,540\text{B} \approx 93.5\text{MiB}$
+According to the formula, storage memory usage should be:
 
-Loaded into Memgraph 3.14 with the packaged configuration, followed by
-`FREE MEMORY`, `graph_memory_tracked` in `SHOW STORAGE INFO ON CURRENT
-DATABASE` reads about 93.7MiB. After a restart from a snapshot it reads about
-80.6MiB, because recovery sizes adjacency lists exactly. `graph_memory_tracked`
-counts only the database's storage. `memory_res` is the resident memory of the
-whole process, so it is higher.
+$
+\begin{aligned}
+\texttt{StorageRAMUsage} &\approx 21,732 \times 110\text{B} + 682,943 \times 140\text{B} \\ &= 2,390,520\text{B} + 95,612,020\text{B}\\ &= 98,002,540\text{B} \approx 93.5\text{MiB}
+\end{aligned}
+$
+
+Now, let's run Memgraph 3.14 with the packaged configuration and load the
+dataset. After executing the `FREE MEMORY` query to purge the memory freed
+during the load, `graph_memory_tracked` in `SHOW STORAGE INFO ON CURRENT
+DATABASE` reads **~93.7MiB**, which shows that the formula is correct. It
+counts only storage memory, unlike `memory_res`, which is the resident memory
+of the whole process. After a restart from a snapshot, it reads **~80.6MiB**,
+because recovery sizes adjacency lists exactly.
 
 ### The calculation in detail
 
@@ -637,35 +645,86 @@ RETURN n.id AS id, propertySize(n, "id") AS prop_size_bytes;
 
 ### Marvel dataset use case
 
-The Marvel dataset has 6,487 `Hero` and 12,661 `Comic` nodes with a `name`
-property, and 2,584 `ComicSeries` nodes with `title` and `publishYear`. Each
-node has one label, and the 682,943 relationships have no properties. All three
-labels have a label index, and `Hero(name)`, `Comic(name)` and
-`ComicSeries(title)` have label-property indexes.
+The Marvel dataset consists of `Hero`, `Comic` and `ComicSeries` labels, which
+are indexed. There are also three label-property indexes - on the `name`
+property of `Hero` and `Comic` vertices, and on the `title` property of
+`ComicSeries` vertices. The `ComicSeries` vertices also have the `publishYear`
+property.
 
 ![](/pages/fundamentals/storage-memory-usage/marvel-dataset-schema.png)
 
-With the packaged configuration (properties on edges), the graph at rest takes:
+After the load, the graph is at rest, so the calculation has no `Delta`
+objects.
 
-| Part                   | Calculation                    | Memory          |
-|------------------------|--------------------------------|-----------------|
-| Nodes                  | 21,732 × 107B                  | 2,325,324B      |
-| Properties             | buffer of each node            | about 634,000B  |
-| `Edge` objects         | 682,943 × 59B                  | 40,293,637B     |
-| Adjacency lists        | two lists of each node         | 46,776,352B     |
-| Label indexes          | 21,732 × 43B                   | 934,476B        |
-| Label-property indexes | 21,732 × 85B                   | 1,847,220B      |
-| **Total**              |                                | **about 92,811,000B (88.5MiB)** |
+There are 6487 `Hero` and 12,661 `Comic` vertices with the property `name`.
+That's 19,148 vertices in total. To calculate how much storage those vertices
+and properties occupy, we are going to use the following formula:
 
-- **Properties:** names encode to 17.4B on `Hero` and 20.2B on `Comic` nodes on
-  average, and `title` with `publishYear` to 36.2B, so most nodes get a 16B, 32B
-  or 48B buffer. The dataset file sets a temporary `__mg_id__` on every node and
-  removes it at the end, so about one in five `Hero` and `Comic` nodes keeps a
-  buffer 16B larger.
-- **Adjacency lists:** each list holds 24B for its degree rounded up to a power
-  of two, then rounded to a size class. That is about 68.5B per relationship.
-- **Label-property indexes:** entries for names and titles longer than 15
-  characters also hold an untracked copy of the string.
+$\texttt{NumberOfVertices} \times (\texttt{Vertex} + \texttt{SkipListNode} + \texttt{next\_pointers}) + \texttt{properties}.$
+
+A `Vertex` with its `SkipList` node takes about 107B. The name on average
+encodes to 17.4B on `Hero` and 20.2B on `Comic` vertices, more than the 11B
+that fits inside the vertex, so it goes to a separate 16B, 32B or 48B buffer.
+The dataset file also sets a temporary `__mg_id__` property and removes it at
+the end, which leaves about one in five buffers 16B larger. The buffers add up
+to 510,672B, 26.7B per vertex on average. Once the values are included, the
+calculation is:
+
+$19,148 \times 107\text{B} + 510,672\text{B} = 2,559,508\text{B}.$
+
+The remaining 2,584 vertices are the `ComicSeries` vertices with the `title` and
+`publishYear` properties. The `publishYear` property is a list of integers with
+2.17 elements on average. Together, `title` and `publishYear` encode to 36.2B
+on average, and their buffers add up to 123,232B. Using the same formula as
+above, the calculation is:
+
+$2,584 \times 107\text{B} + 123,232\text{B} = 399,720\text{B}.$
+
+In total, $2,959,228\text{B}$ to store vertices.
+
+The edges don't have any properties on them, but with
+`--storage-properties-on-edges=true`, the packaged setting, each edge still has
+a 32B `Edge` object, so the formula is as follows:
+
+$\texttt{NumberOfEdges} \times (\texttt{Edge} + \texttt{SkipListNode} + \texttt{next\_pointers}).$
+
+There are 682,943 edges in the Marvel dataset. Hence, we have:
+
+$682,943 \times 59\text{B} = 40,293,637\text{B}.$
+
+Each edge also has a 24B entry in its start vertex's outgoing list and in its
+end vertex's incoming list. A list has room for the vertex's degree rounded up
+to a power of two, and the allocator rounds that up to its size class. Adding
+up the two lists of every vertex gives $46,776,352\text{B}$, about 68.5B per
+edge.
+
+Next, `Hero`, `Comic` and `ComicSeries` labels have label indexes. To calculate
+how much space they take up, use the following formula:
+
+$\texttt{NumberOfIndexedVertices} \times (\texttt{SkipListNode<LabelIndex::Entry>} + \texttt{next\_pointers}).$
+
+Each label index holds only the vertices with its label, and every vertex has
+exactly one of the three labels, so we have the following calculation:
+
+$21,732 \times 43\text{B} = 934,476\text{B}.$
+
+For label-property index, labeled property needs to be taken into account.
+Property `name` is indexed on `Hero` and `Comic` vertices, while property
+`title` is indexed on `ComicSeries` vertices. Entries for names and titles
+longer than 15 characters also hold a copy of the string, which
+`graph_memory_tracked` doesn't count.
+
+Here is the formula:
+
+$\texttt{NumberOfIndexedVertices} \times (\texttt{SkipListNode<LabelPropertyIndex::Entry>} + \texttt{next\_pointers}).$
+
+When the appropriate values are included, the calculation is:
+
+$21,732 \times 85\text{B} = 1,847,220\text{B}.$
+
+Now let's sum up everything we calculated:
+
+$2,959,228\text{B} + 40,293,637\text{B} + 46,776,352\text{B} + 934,476\text{B} + 1,847,220\text{B} = 92,810,913\text{B} \approx 88.5\text{MiB}.$
 
 `graph_memory_tracked` reads about 93.7MiB, 6% more, because it counts the
 memory pages the allocator holds for the database, not the objects in them.
