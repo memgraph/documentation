@@ -160,8 +160,9 @@ But `Deltas` also require memory, especially when
 there are a lot of changes (for example, during import with the `LOAD CSV`
 clause). Each `Delta` object is 56B, and a write creates one or more of them for
 each node or relationship it changes. A `Delta` for a property change also
-keeps a copy of the old value. By
-switching the storage mode to `IN_MEMORY_ANALYTICAL` mode disables the creation of `Deltas` thus drastically speeding up import with lower memory
+keeps a copy of the old value.
+By switching the storage mode to `IN_MEMORY_ANALYTICAL` mode disables
+the creation of `Deltas` thus drastically speeding up import with lower memory
 consumption - up to 6 times faster import and less memory consumption.
 
 As `Deltas` are the foundation for ACID properties, they provide information on what has changed 
@@ -497,24 +498,27 @@ $
 \end{aligned}
 $
 
-Now, let's run Memgraph 3.14 with the packaged configuration and load the
-dataset. After executing the `FREE MEMORY` query to purge the memory freed
-during the load, `graph_memory_tracked` in `SHOW STORAGE INFO ON CURRENT
-DATABASE` reads **~93.7MiB**, which shows that the formula is correct. It
-counts only storage memory, unlike `memory_res`, which is the resident memory
-of the whole process. After a restart from a snapshot, it reads **~80.6MiB**,
-because recovery sizes adjacency lists exactly.
+Now, let's run Memgraph with the packaged configuration, load the dataset,
+and run the `FREE MEMORY` query to purge the memory freed during the load.
+`graph_memory_tracked` in `SHOW STORAGE INFO ON CURRENT DATABASE` then reads
+**~94MiB**, within 1% of the formula. After a restart from a snapshot, it reads
+**~81MiB**, mainly because recovery sizes each adjacency list to the node's
+degree.
+
+`graph_memory_tracked` counts only storage memory. `memory_res` in `SHOW STORAGE
+INFO` is the resident memory of the whole process, so it is higher.
 
 ### The calculation in detail
 
 The sizes below are C++ class sizes on 64-bit Linux. Three rules turn them into
 memory use:
 
-- **`SkipList` nodes:** nodes, `Edge` objects and index entries are stored in
-  [`SkipList`](#skiplist-memory-layout) nodes of random size.
+- **`SkipList` nodes:** `Vertex` objects, index entries and, with properties on
+  edges, `Edge` objects are stored in [`SkipList`](#skiplist-memory-layout)
+  nodes of random size.
 - **Allocator rounding:** jemalloc rounds each allocation up to a size class:
-  16B, 32B, 48B, 64B, 80B, 96B, 112B, 128B, then four classes per doubling
-  (160B, 192B, 224B, 256B, 320B, and so on).
+  16B, 32B, 48B, 64B, 80B, 96B, 112B, 128B, then four classes per doubling,
+  starting with 160B, 192B, 224B and 256B.
 - **Growing lists:** adjacency lists and label buffers double their capacity
   when they fill up.
 
@@ -526,7 +530,7 @@ memory use:
 | `Edge`, with properties on edges           | 32B          | about 59B                           | relationship                   |
 | `LabelIndex::Entry`                        | 16B          | about 43B                           | node in a label index          |
 | `LabelPropertyIndex::Entry`, one property  | 56B          | about 85B                           | node in a label-property index |
-| `Delta`                                    | 56B          | 56B, at least 112B for a property   | change, until freed            |
+| `Delta`                                    | 56B          | 56B, plus 56B for an old value, before page overhead | change, until freed |
 
 A graph at rest has no `Delta` objects.
 
@@ -537,15 +541,15 @@ and inspect it with a tool such as [pahole](https://github.com/PhilArmstrong/pah
 
 {<h4 id="skiplist-memory-layout" className="custom-header"> <code>SkipList</code> memory layout </h4>}
 
-Each `SkipListNode` adds **8B** to the object it holds, plus **8B** for each of
+Each `SkipListNode` adds 8B to the object it holds, plus 8B for each of
 its next pointers. Each object gets at least one pointer, and each further one
 with probability 1/2, up to 32 ([source
 code](https://github.com/memgraph/memgraph/blob/master/src/utils/skip_list.hpp)).
 That is two pointers, or 24B, on average. Averaged over the allocator's size
 classes:
 
-| Object in the `SkipList`                   | Object size | With two pointers | Average allocation |
-|--------------------------------------------|-------------|-------------------|--------------------|
+| Object in the `SkipList`                   | Object size | Requested with two pointers | Average allocation |
+|--------------------------------------------|-------------|-----------------------------|--------------------|
 | `Vertex`                                   | 80B         | 104B              | about 107B         |
 | `Edge`                                     | 32B         | 56B               | about 59B          |
 | `LabelIndex::Entry`                        | 16B         | 40B               | about 43B          |
@@ -553,57 +557,68 @@ classes:
 
 {<h4 id="vertex-memory-layout" className="custom-header"> <code>Vertex</code> memory layout </h4>}
 
-A node without properties and with up to two labels takes about **107B**: its
+A node without properties and with up to two labels takes about 107B: its
 80B `Vertex` object in a `SkipList` node. The first two labels are stored
 inside the `Vertex`. From the third label on, all labels move to a separate
-buffer with 4B per label: **16B** for three or four labels, **32B** for five to
-eight, **64B** for nine to sixteen. After a restart from a snapshot the buffer
-fits exactly, so nine labels take 48B.
+buffer with 4B per label: 16B for three or four labels, 32B for five to
+eight, 64B for nine to sixteen. Nodes loaded from a snapshot get a buffer
+of the exact size, rounded by the allocator: nine labels take 36B, rounded to
+48B.
 
 {<h4 id="edge-memory-layout" className="custom-header"> <code>Edge</code> memory layout </h4>}
 
-Each relationship has a **24B** entry in its start node's outgoing list and
+Each relationship has a 24B entry in its start node's outgoing list and
 another in its end node's incoming list. A list doubles its capacity when it
 fills up: 5 outgoing relationships take room for 8, 192B instead of 120B.
-Adjacency therefore takes **48B to 96B** per relationship. Recovery from a
-snapshot sizes each list exactly.
+Adjacency therefore takes 48B to 96B per relationship. Recovery from a
+snapshot sizes each list to the node's degree, rounded by the allocator.
 
 With `--storage-properties-on-edges=true`, each relationship also has a 32B
-`Edge` object in a `SkipList` node, about **59B**. With `false`, there is no
-`Edge` object. [Lightweight edges](#lightweight-edges) allocate the 32B `Edge`
-object without a `SkipList` node, which saves about **27B**.
+`Edge` object in a `SkipList` node, about 59B. With `false`, there is no
+`Edge` object. [Lightweight edges](#lightweight-edges) imply
+`--storage-properties-on-edges=true` and allocate the 32B `Edge` object without
+a `SkipList` node, which saves about 27B per relationship.
 
 {<h4 id="index-memory-layout" className="custom-header"> Index memory layout </h4>}
 
 A label index has one entry per node with the label: a 16B `LabelIndex::Entry`
-in a `SkipList` node, about **43B**. A label-property index has one entry per
+in a `SkipList` node, about 43B. A label-property index has one entry per
 node with both the label and the property: a 56B `LabelPropertyIndex::Entry`,
-about **85B**.
+about 85B.
 
-The 85B holds for numbers, booleans and strings of up to 15 characters. Longer
-strings, lists and maps are copied into each entry, and a composite index
-stores all of its properties in each entry. `graph_memory_tracked` doesn't
-count these copies.
+The 85B holds for numbers, booleans, temporal, enum and point values, and
+strings of up to 15 bytes. Each entry stores a separate copy of a longer
+string, list or map. A composite index on two properties takes about 125B per
+entry; with three or more, each entry stores a separate copy of the values.
+`graph_memory_tracked` doesn't count these copies.
 
 {<h4 id="delta-memory-layout" className="custom-header"> <code>Delta</code> memory layout </h4>}
 
-Each write creates **56B** `Delta` objects that keep the previous version: one
-for each new node and for each label or property set, one on each node of a new
-relationship, and one for the relationship itself when properties on edges are
-enabled. A property change also copies the old value into a 56B
-`PropertyValue`, plus any data stored outside it, such as a long string: at
-least **112B**.
+Each write creates 56B `Delta` objects that keep the previous version:
 
-Memgraph frees a write's deltas at commit if no other transaction is open, none
-started while the write was open, and garbage collection isn't running.
-Otherwise garbage collection frees them every `--storage-gc-cycle-sec` seconds
-(30 by default) or on `FREE MEMORY`, once every transaction that started before
-the write has ended, including one that has run nothing.
+- one for each node created or deleted;
+- one for each label or property set or removed;
+- one on each end node of a relationship created or deleted;
+- one for the relationship itself when properties on edges are enabled.
+
+A property change also copies the old value into a 56B `PropertyValue`, plus
+any data stored outside it, such as a long string. These are object sizes:
+deltas are allocated in pages, so `graph_memory_tracked` grows by more per
+delta.
+
+Memgraph frees a write's deltas at commit if, on that database, no other
+transaction is open, none started while the write was open, even briefly, and
+garbage collection isn't running. Otherwise garbage collection frees them,
+every `--storage-gc-cycle-sec` seconds (30 by default) or on `FREE MEMORY`. It
+frees them only after every transaction that was open while they waited has
+ended, including one that has run nothing.
 
 {<h4 id="properties" className="custom-header"> Properties </h4>}
 
-Each property takes **1B** of metadata (type and payload size), **1B** for the
-property ID, optional extra metadata such as a string's length, and the value:
+Each property takes 1B of metadata (type and payload size), 1B for the
+property ID, optional extra metadata such as a string's length, and the value.
+Labels, relationship types and property names share one ID space; a property
+whose name was created after the first 256 such names takes 2B for its ID:
 
 $\texttt{propertySize} = \texttt{basicMetadata} + \texttt{propertyID} + [\texttt{additionalMetadata}] + \texttt{value}.$
 
@@ -615,8 +630,8 @@ $\texttt{propertySize} = \texttt{basicMetadata} + \texttt{propertyID} + [\texttt
 |`DOUBLE`                     | 1B + 1B + 2B, 4B or 8B         | 4B, 6B or 10B        | Basic metadata, property ID and the value. Value size depends on `--storage-floating-point-resolution-bits`: 16-bit (half), 32-bit (float), 64-bit (double). |
 |`STRING`                     | 1B + 1B + 1B + min 1B          | at least 4B          | Basic metadata, property ID, additional metadata and lastly the value depending on the size of the string, where 1 ASCII character in the string takes up 1B.                                    |
 |`LIST`                       | 1B + 1B + 1B + min 1B          | at least 4B (empty)  | Basic metadata, property ID, additional metadata and the total size depends on the number and size of the values in the list.                                                                    |
-|`MAP`                        | 1B + 1B + 1B + min 1B          | at least 4B (empty)  | Basic metadata, property ID, additional metadata and the total size depends on the number and size of the values in the map.                                                                     |
-|`TEMPORAL_DATA`              | 1B + 1B + 1B + min 1B + min 1B | 12B                  | Basic metadata, property ID, additional metadata, seconds, microseconds. Value of the seconds and microseconds is at least 1B, but probably 4B in most cases due to the large values they store. |
+|`MAP`                        | 1B + 1B + 1B + min 0B          | at least 3B (empty)  | Basic metadata, property ID, additional metadata and the total size depends on the number and size of the values in the map. |
+|`TEMPORAL_DATA`              | 1B + 1B + 1B + 1B + 1B, 2B, 4B or 8B | 5B - 12B       | Basic metadata, property ID, additional metadata, temporal type and microseconds. Dates, times and date-times take 12B. |
 |`ZONED_TEMPORAL_DATA`        | `TEMPORAL_DATA` + 1B + min 1B  | at least 14B         | Like `TEMPORAL_DATA`, but followed by timezone name length (1 byte) and string (1 byte per character).                                                                                           |
 |`OFFSET_ZONED_TEMPORAL_DATA` | `TEMPORAL_DATA` + 2B           | at least 14B         | Like `TEMPORAL_DATA`, but followed by the offset from UTC (in minutes; always 2 bytes).                                                                                                          |
 |`ENUM`                       | 1B + 1B + 2B, 4B, 8B or 16B    | 4B - 18B             | Basic metadata, property ID and the value depending on required size representation required.                                                                                                    |
@@ -626,14 +641,16 @@ All properties of a node or relationship are encoded together:
 - **11B or less in total:** stored inside the node or relationship object.
 - **More than 11B:** stored in a separate buffer of the encoded size rounded up
   to a multiple of 8B, then to the allocator's size class.
-- **Removing a property** shrinks the buffer only when the rest fits into two
-  thirds of it. A shrink to 11B or less moves the properties back inside the
+- **Any property write** reallocates the buffer when the new total, rounded up
+  to a multiple of 8B, exceeds the size last requested or fits into two thirds
+  of it. If 11B or less remain then, the properties move back inside the
   object.
 
 For example, two small integers (3B + 3B) stay inside, four (12B) do not. A
-string of n ASCII characters, up to 255, encodes to n + 3 bytes, so one string
+string of n ASCII characters encodes to n + 3 bytes up to 255 characters, and
+n + 4 bytes up to 65,535. One string
 of up to 8 characters stays inside. A 13-character string (16B) takes a 16B
-buffer, and a 16-character one (19B) requests 24B, rounded up to **32B**.
+buffer, and a 16-character one (19B) requests 24B, rounded up to 32B.
 
 The [propertySize()](/querying/functions#scalar-functions) function returns a
 property's encoded size, not the memory it uses:
@@ -663,8 +680,9 @@ and properties occupy, we are going to use the following formula:
 $\texttt{NumberOfVertices} \times (\texttt{Vertex} + \texttt{SkipListNode} + \texttt{next\_pointers}) + \texttt{properties}.$
 
 A `Vertex` with its `SkipList` node takes about 107B. The name on average
-encodes to 17.4B on `Hero` and 20.2B on `Comic` vertices, more than the 11B
-that fits inside the vertex, so it goes to a separate 16B, 32B or 48B buffer.
+encodes to 17.4B on `Hero` and 20.2B on `Comic` vertices. That is more than the
+11B that fits inside the vertex, so the name usually goes to a separate buffer,
+mostly 16B to 48B.
 The dataset file also sets a temporary `__mg_id__` property and removes it at
 the end, which leaves about one in five buffers 16B larger. The buffers add up
 to 510,672B, 26.7B per vertex on average. Once the values are included, the
@@ -711,7 +729,7 @@ $21,732 \times 43\text{B} = 934,476\text{B}.$
 For label-property index, labeled property needs to be taken into account.
 Property `name` is indexed on `Hero` and `Comic` vertices, while property
 `title` is indexed on `ComicSeries` vertices. Entries for names and titles
-longer than 15 characters also hold a copy of the string, which
+longer than 15 bytes also hold a copy of the string, which
 `graph_memory_tracked` doesn't count.
 
 Here is the formula:
@@ -726,7 +744,7 @@ Now let's sum up everything we calculated:
 
 $2,959,228\text{B} + 40,293,637\text{B} + 46,776,352\text{B} + 934,476\text{B} + 1,847,220\text{B} = 92,810,913\text{B} \approx 88.5\text{MiB}.$
 
-`graph_memory_tracked` reads about 93.7MiB, 6% more, because it counts the
+`graph_memory_tracked` reads about 94MiB, 6% more, because it counts the
 memory pages the allocator holds for the database, not the objects in them.
 
 ## Control memory usage
@@ -968,13 +986,14 @@ Here are several tips how you can reduce memory usage and increase scalability:
    memory usage because effectively `Edge` objects will not be created, and all
    information will be inlined under `Vertex` objects. You can disable
    properties on relationships with a non-empty database only if no
-   relationship has a property. If the snapshot or WAL holds even one
-   relationship property, Memgraph aborts at startup, and starts again only
-   with the flag set back to `true`. Remove all relationship properties and
-   create a new snapshot before you disable the flag.
+   relationship has a property and there is no edge index. If the snapshot or
+   WAL holds a relationship property, or an edge index exists, Memgraph aborts
+   at startup. It starts again only with the flag set back to `true`. Remove
+   all relationship properties, drop the edge indexes and run `CREATE SNAPSHOT`
+   before you disable the flag.
 4. If you do need properties on relationships, enable [lightweight
    edges](#lightweight-edges) by setting the `--storage-light-edge` flag to
-   `true` to save roughly **24B per edge**.
+   `true` to save about **27B per relationship**.
 5. [Inspect query plans](/querying/best-practices#profiling-queries)
    and optimize them
 
@@ -982,12 +1001,12 @@ Here are several tips how you can reduce memory usage and increase scalability:
 
 When you need [properties on
 relationships](/data-modeling/graph-data-model), each relationship is stored as
-an `Edge` object inside a dedicated edge `SkipList`. That container adds roughly
-**24B of overhead per edge** on top of the `Edge` object itself (see the
+an `Edge` object inside a dedicated edge `SkipList`. That container adds about
+**27B of overhead per relationship** on top of the `Edge` object itself (see the
 `Edge` memory layout section above).
 
-Lightweight edges remove that dedicated container and pool-allocate the `Edge`
-objects directly, saving **~24B per edge** without changing the `Edge` object or
+Lightweight edges remove that dedicated container and allocate the `Edge`
+objects directly, saving **about 27B per relationship** without changing the `Edge` object or
 its `Delta`. To enable them, start Memgraph with:
 
 ```
@@ -1096,8 +1115,8 @@ FREE MEMORY;
 
 This query tries to clean up as much unused memory as possible without affecting
 currently running transactions. An open transaction, even one that has run
-nothing yet, keeps the `Delta` objects of every write committed after it began,
-through garbage collection and `FREE MEMORY`. If memory stays high after large
+nothing yet, can keep `Delta` objects in memory through garbage collection and
+`FREE MEMORY` until it ends. If memory stays high after large
 deletes or updates, end the open transactions first, then run `FREE MEMORY`
 again.
 
