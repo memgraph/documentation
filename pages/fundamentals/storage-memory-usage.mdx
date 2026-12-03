@@ -889,12 +889,12 @@ The memory-related fields are:
 
 | Field                         | Description                                               |
 |-------------------------------|-----------------------------------------------------------|
-| `graph_memory_tracked`        | Storage memory of this database: vertices, edges, properties, deltas, indexes and constraints. Not included: text, point and vector indexes, and values copied into index and unique-constraint entries. |
+| `graph_memory_tracked`        | Storage memory (vertices, edges, properties)              |
 | `query_memory_tracked`        | Query execution memory                                    |
 | `vector_index_memory_tracked` | Vector index memory                                       |
 | `tenant_memory_tracked`       | Current tracked memory for the database                   |
 | `tenant_peak_memory_tracked`  | Peak memory tracked                                       |
-| `tenant_memory_limit`         | Limit from the tenant profile, capped by `--memory-limit`. Without a profile, the `--memory-limit` value. |
+| `tenant_memory_limit`         | Limit from the tenant profile, or `"unlimited"`           |
 
 For the complete list of per-database fields (including `name`, `database_uuid`,
 `storage_mode`, `vertex_count`, `edge_count`, `average_degree`,
@@ -908,7 +908,7 @@ see [Per-database storage information](/database-management/server-stats#per-dat
 | `name`                  | Database name                                               |
 | `tenant_memory_tracked` | Current tracked memory for the database                     |
 | `profile`               | Tenant profile name, or `null`                              |
-| `tenant_memory_limit`   | Limit from the tenant profile, capped by `--memory-limit`. Without a profile, the `--memory-limit` value. |
+| `tenant_memory_limit`   | Configured limit, or `"unlimited"`                          |
 
 Both per-database `SHOW STORAGE INFO` variants require the `STATS` privilege.
 `SHOW STORAGE INFO ON CURRENT DATABASE` and `SHOW STORAGE INFO ON DATABASE` for
@@ -923,34 +923,23 @@ The global fields in `SHOW STORAGE INFO` and the per-database fields in
 `SHOW STORAGE INFO ON DATABASE` form a hierarchy:
 
 ```text
-Per-database fields (SHOW STORAGE INFO ON DATABASE)
+Per-database memory tracking flow (SHOW STORAGE INFO ON DATABASE columns)
 tenant_memory_tracked ──────────────────────── total per-database
-├── graph_memory_tracked       (storage)
-├── query_memory_tracked       (query execution, not storage)
-└── vector_index_memory_tracked (vector indexes)
+├── graph_memory_tracked       (vertices, edges, properties)
+├── query_memory_tracked       (query runtime, not storage)
+└── vector_index_memory_tracked (vector indices)
 
 Per-database fields also include:
-  tenant_peak_memory_tracked   highest value since the database was loaded
-  tenant_memory_limit          tenant profile limit, capped by --memory-limit;
-                               --memory-limit if the database has no profile
+  tenant_peak_memory_tracked   highest value seen so far
+  tenant_memory_limit          cap from tenant profile, or "unlimited"
 
-Global fields (SHOW STORAGE INFO):
-  graph_memory_tracked        (each database) ──┐
-  default allocator arenas  ────────────────────┴──▶  query+graph_memory_tracked ───┐
-  (query memory of all databases, text and point                                    ├──▶  memory_tracked
-   indexes, values copied into index entries,                                       │
-   memory of no database)                                                           │
-  vector_index_memory_tracked (each database) ──sum──▶  vector_index_memory_tracked ┘
+Global relationship:
+  graph_memory_tracked       (per-DB)  ──┐
+  query_memory_tracked        (per-DB)  ──┴▶  query+graph_memory_tracked (global)
+                               (the global graph arena tracks all default-new
+                               allocations — both graph data and query heap)
+  vector_index_memory_tracked (per-DB)  ──sum──▶  vector_index_memory_tracked (global)
 ```
-
-The per-database `query_memory_tracked` doesn't feed any global field. Query
-memory reaches `query+graph_memory_tracked` through the default allocator
-arenas instead, so that field is at least the sum of the per-database
-`graph_memory_tracked` values. Text and point indexes and values copied into
-index entries count toward no database, so they don't count toward
-`tenant_memory_limit`. All tracked memory is memory the allocator holds, so it
-can stay above the live data until it is released, for example with
-`FREE MEMORY`.
 
 <Callout type="info">
 The per-database `query_memory_tracked` field tracks only **runtime
