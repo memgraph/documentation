@@ -608,9 +608,9 @@ each deleted node, whatever its labels and properties. Each deleted relationship
 gets one on each of its nodes, plus one for the relationship itself when
 `--storage-properties-on-edges` is `true`.
 
-The memory held per retained `Delta` object, allocator overhead included, was
-measured at about 70 to 355 bytes for creates and updates. For a query that changes millions of nodes and
-relationships, it adds up to a significant amount of memory.
+A `Delta` object for a property change also keeps a copy of the old value. For
+a query that changes millions of nodes and relationships, it adds up to a
+significant amount of memory.
 
 In practice, memory spike happens when the number of allocated `Delta` objects is
 in the magnitude of millions. It would be expected that the memory goes back to
