@@ -586,15 +586,17 @@ physical RAM (all of it when swap is enabled). A write that would exceed the
 limit fails with a transient `Memory limit exceeded!` error, and its changes are
 rolled back.
 
-That's why `Delta` objects are temporary. A
-transaction's `Delta` objects are freed when it commits if no other transaction
-is open at that moment and none started while it was open. Otherwise, the
+`Delta` objects are temporary. A transaction's `Delta` objects are freed when it
+commits if Memgraph can: no other transaction is open at that moment, none
+started while it was open, and garbage collection isn't running. Otherwise, the
 garbage collector (GC) frees them on its next run (every 30 seconds by default,
 set by `--storage-gc-cycle-sec`) or when you run `FREE MEMORY`.
 
-A transaction that started before a write keeps that write's `Delta` objects in
-memory while it is open, even through `FREE MEMORY`. The next GC run or `FREE
-MEMORY` after it ends frees them. Still, sometimes the `Delta` objects are accumulating faster than GC cleans them up.
+A transaction that started before a write, even one that has done nothing yet,
+keeps that write's `Delta` objects in memory while it is open, even through
+`FREE MEMORY`. The next GC run or `FREE MEMORY` after it ends frees them.
+
+Still, sometimes the `Delta` objects are accumulating faster than GC cleans them up.
 
 Let's see that on an example. The following query deletes all data in the database:
 

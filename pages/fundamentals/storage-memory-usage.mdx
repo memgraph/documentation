@@ -891,7 +891,7 @@ The memory-related fields are:
 
 | Field                         | Description                                               |
 |-------------------------------|-----------------------------------------------------------|
-| `graph_memory_tracked`        | Storage memory (vertices, edges, properties, label and label-property indexes) |
+| `graph_memory_tracked`        | Storage memory (vertices, edges, properties, deltas, indexes and constraints; not text or vector indexes) |
 | `query_memory_tracked`        | Query execution memory                                    |
 | `vector_index_memory_tracked` | Vector index memory                                       |
 | `tenant_memory_tracked`       | Current tracked memory for the database                   |
@@ -927,7 +927,7 @@ The global fields in `SHOW STORAGE INFO` and the per-database fields in
 ```text
 Per-database memory tracking flow (SHOW STORAGE INFO ON DATABASE columns)
 tenant_memory_tracked ──────────────────────── total per-database
-├── graph_memory_tracked       (vertices, edges, properties, label and label-property indexes)
+├── graph_memory_tracked       (graph data, deltas, indexes, constraints)
 ├── query_memory_tracked       (query runtime, not storage)
 └── vector_index_memory_tracked (vector indices)
 
@@ -947,6 +947,10 @@ Global relationship (SHOW STORAGE INFO columns):
       per-DB query_memory_tracked value itself is not added, so the global field
       is not the sum of graph_memory_tracked and query_memory_tracked.
 ```
+
+Global `query+graph_memory_tracked` counts pages the allocator has committed. It
+can stay above the per-database values after a query ends, until the allocator
+releases those pages.
 
 <Callout type="info">
 The per-database `query_memory_tracked` field tracks only **runtime
@@ -977,10 +981,16 @@ Here are several tips how you can reduce memory usage and increase scalability:
    [configuration file](/database-management/configuration#storage) by setting the
    `--storage-properties-on-edges` flag to `false`. Memgraph then creates no
    `Edge` object for a relationship, which saves about 59B per
-   relationship. Setting a relationship property fails with the error
-   `Can't set property because properties on edges are disabled.` You can disable
-   properties on relationships with a non-empty database, if the relationships
-   are without properties.
+   relationship. Setting or removing a relationship property then fails with
+   the error `Can't set property because properties on edges are disabled.` or
+   `Can't remove property because properties on edges are disabled.` You can
+   switch the flag to `false` on an existing database only if none of its
+   relationships has a property. If the snapshot or WAL contains even one
+   relationship property, Memgraph aborts at startup with the error `The
+   snapshot has properties on edges, but the storage is configured without
+   properties on edges!` (`The WAL has properties on edges, ...` for the WAL),
+   and the database stays unusable until you set the flag back to `true`.
+   Remove all relationship properties and create a new snapshot first.
 4. If you do need properties on relationships, enable [lightweight
    edges](#lightweight-edges) by setting the `--storage-light-edge` flag to
    `true` to save about **27B per relationship**.
@@ -992,11 +1002,11 @@ Here are several tips how you can reduce memory usage and increase scalability:
 When you need [properties on
 relationships](/data-modeling/graph-data-model), each relationship is stored as
 an `Edge` object inside a dedicated edge `SkipList`. That container adds
-**24B of overhead per relationship** on average, before allocator rounding, on top of the `Edge` object itself (see the
+**24B of overhead per relationship** on average before allocator rounding, about 27B after, on top of the `Edge` object itself (see the
 `Edge` memory layout section above).
 
-Lightweight edges remove that dedicated container and pool-allocate the `Edge`
-objects directly without changing the `Edge` object or its `Delta`. That saves
+Lightweight edges remove that dedicated container and allocate each `Edge`
+object directly (32B), without changing the `Edge` object or its `Delta`. That saves
 about **27B** per relationship: the 32B `Edge` object takes a 32B allocation
 instead of a `SkipList` node of about 59B. To enable them, start Memgraph with:
 
@@ -1038,12 +1048,13 @@ same data either way.
 
 #### Property compression
 
-Another way to reduce memory usage is through property compression. This feature compresses the entire `PropertyStore` object, meaning it compresses all compressible properties in the database. 
-When property store compression is enabled, Memgraph compresses the `PropertyStore` of a node or relationship using the well-known compression library `zlib`.
-It keeps the compressed form only if it is smaller.
-Properties stored inside the object itself (11B or less in total) are not compressed. 
+Another way to reduce memory usage is through property compression. This feature compresses the `PropertyStore` of each node and relationship.
+All the properties of one node or relationship are compressed together, as a single block, using the well-known compression library `zlib`.
+Memgraph keeps the compressed form only if it is smaller.
+Properties that fit inside the node or relationship object itself (11B or less once encoded, including property IDs) are never compressed.
 
-To enable compression, set the `--storage-property-store-compression-enabled` flag to `true`. The default value of this flag is `false`. 
+To enable compression, set the `--storage-property-store-compression-enabled` flag to `true`. The default value of this flag is `false`.
+Existing data is not compressed when you enable the flag. A node or relationship is compressed the next time one of its properties is written, or when the data is loaded after a restart from a snapshot or WAL.
 
 Additionally, users can control the compression level with the `--storage-property-store-compression-level` flag. The default value is mid, but two other values, low and high, are also available.
 The low setting compresses properties minimally, reducing memory usage slightly, while the high setting compresses properties the most, trying to maximize memory savings. However, there’s a tradeoff to consider:
