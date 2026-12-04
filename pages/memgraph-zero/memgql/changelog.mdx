@@ -16,8 +16,79 @@ description: MemGQL release notes
 - `LOW` **Oracle URLs percent-decode the user name and password.** A `%`
   followed by two hex digits is now decoded (`%40` is `@`), so a password that
   contains such a sequence literally must write its `%` as `%25`.
+- `MEDIUM` **A server started with `--schema` keeps its graphs in a store
+  beside the file.** The first start seeds `<stem>.memgql-store/` (for
+  example `catalog.memgql-store/` for `catalog.json`) from the schema file, and
+  runtime DDL writes the store first. A schema file edited by hand while the
+  server was down no longer loads silently: the start is refused with
+  `schema_file_diverged`, naming each graph and what differs. Start once with
+  `--import-schema` (or `IMPORT_SCHEMA=1`) to apply the file's graphs to the
+  store. Only one process may own a store, so a second server started on the
+  same schema file is refused with `store_locked`; give it its own
+  `--model-store=<DIR>`.
+- `MEDIUM` **`DROP CONNECTOR` is refused while a graph uses it.** The error,
+  `connector_in_use`, names each graph and its bindings on the connector. Drop
+  or change those graphs first.
+- `LOW` **`SHOW SCHEMA` has more columns.** `description`, `parents`, `key`,
+  `ontology`, `quoted`, `property_descriptions` and `status` are appended after
+  the existing ones; clients that read columns by position are unaffected.
 
 ### 🍃 New features & Improvements
+
+- **Ontologies: a graph can follow a model.** A graph's `"model"` names a
+  [hygm](https://github.com/memgraph/ai-toolkit) model, as a file (YAML or
+  JSON, with its imports) or inline, and MemGQL validates and resolves it
+  itself. The model supplies what the bindings no longer repeat: a type's
+  ancestors become further labels (`MATCH (p:Publication)` finds every
+  `Book`), property types come from the model, and a type bound in several
+  connectors is one entity joined on the model's key, with each property read
+  from the connector that holds it. A type or property the model declares but
+  no connector binds reads as no rows or `null` instead of a backend error.
+- **Stored, versioned models.** `CREATE MODEL <name> [FROM FILE '<path>']`,
+  `DROP MODEL`, `ALTER MODEL <name> SET MASTER STORED | FILE '<path>'` and
+  `SHOW MODELS`. Graphs share a stored model with `"model": {"stored":
+  "<name>"}` and follow its current version. Models live in the model store
+  (`--model-store=<DIR>` or `MODEL_STORE`), and every stored model is
+  validated again at startup.
+- **Change a model with a changeset.** `APPLY CHANGESET '<json>' [DRY RUN]`
+  applies hygm operations against the version they were written for. The
+  result must validate and every graph on the model must still load against
+  it; only then is it stored as the next version, classed `additive`,
+  `restructuring`, `renaming` or `removing`, and every graph moves to it at
+  once. A changeset written against an older version fails with `stale_base`,
+  and one that breaks a graph's binding with `changeset_refused`, naming each
+  graph. `DRY RUN` runs every check and stores nothing. Common changes have
+  their own statements:
+  `ALTER MODEL m ALTER NODE|RELATION TYPE T SET DESCRIPTION '…'`,
+  `ALTER MODEL m ALTER NODE|RELATION TYPE T ADD PROPERTY p type [REQUIRED]` and
+  `ALTER MODEL m ADD NODE TYPE T [UNDER P] [(p type, …)] [KEY (p)]`, each with
+  an optional `REASON '…'`.
+- **A model's history.** `SHOW MODEL HISTORY <model>` lists every version with
+  its author, reason, class and time. `SHOW MODEL <model> [VERSION <n>]` reads
+  any version, `SHOW CHANGESET <model> VERSION <n>` the operations that made
+  it, and `DIFF MODEL <model> FROM <n> TO <m>` the operations between two
+  versions. `ROLLBACK MODEL <model> TO <n> [REASON '…']` stores a new version
+  equal to version n, after the same checks as a changeset; versions are never
+  edited or deleted.
+- **`SHOW SCHEMA` and `SHOW MODEL` read the model.** `SHOW SCHEMA` adds each
+  type's description, parents, key and property descriptions, and a `status`
+  per type: `bound`, `unbound` (in the model, but no connector holds it) or
+  `broken`. `SHOW SCHEMA … AS GRAPH` adds the descriptive fields and `IS_A`
+  edges between a type and its parents. `SHOW MODEL [FOR <graph>]` returns a
+  graph's resolved model. A graph without a model is described by its implied
+  ontology, stored as version 1 of a model named after the graph.
+- **`FIND TYPE '<words>' [FOR <graph>]`** searches each graph's model for node
+  types, relationship types and properties by label, property name, synonym,
+  display name and description, best match first, and says what matched:
+  `FIND TYPE 'author'` finds a `Writer` whose synonyms include it.
+- **Bindings the source no longer has are marked.** `REFRESH SCHEMA` reads
+  the tables and columns of PostgreSQL and Amazon Redshift connectors; a
+  binding whose table or column is gone shows `status` `broken` in `SHOW
+  SCHEMA`, and a query that names it fails with `binding_broken`, saying what
+  is gone, instead of with the source's own error.
+- **MCP server: ontology tools.** `get_model`, `model_history`, `find_type`,
+  `diff_models` and `propose_change` (a dry run of `APPLY CHANGESET` unless
+  told otherwise) let an agent read a graph's model and propose changes to it.
 
 - **A query as a vertex or edge source.** `mappedQuerySource` maps a label or
   relationship type to a read-only `SELECT` on a SQL connector instead of a
@@ -63,6 +134,13 @@ description: MemGQL release notes
   its pattern, as `b` in `MATCH (a:Author)<-[:WRITTEN_BY]-(b:Book) RETURN
   b.blurb`, had its content properties come back `null`; the content
   connector was never asked.
+- **A constant grouping key no longer breaks an aggregation on SQL
+  backends.** `RETURN 1 AS k, count(*)` was sent as `GROUP BY 1`, which SQL
+  reads as "the first column", and returned a wrong count; a key that reads as
+  `null` was refused by PostgreSQL. Constant keys are now left out of
+  `GROUP BY`, and an aggregation over no rows returns no rows.
+- **Dependency updates** for the `url` and `parquet` security advisories
+  (RUSTSEC-2026-0592, RUSTSEC-2026-0595).
 
 ## MemGQL v0.14.0 - October 25th, 2026
 
