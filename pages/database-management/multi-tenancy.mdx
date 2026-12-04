@@ -143,9 +143,11 @@ multi-tenancy](/database-management/backup-and-restore#backup-in-multi-tenancy-e
 
 Users interact with multi-tenant features through specialized Cypher queries:
 
-1. `CREATE DATABASE name`: Creates a new database.
+1. `CREATE DATABASE name`: Creates a new database. The name must follow the
+   [database name rules](#database-names).
 2. `DROP DATABASE name [FORCE]`: Deletes a specified database.
-3. `RENAME DATABASE old_name TO new_name`: Renames a database.
+3. `RENAME DATABASE old_name TO new_name`: Renames a database. The new name
+   must follow the [database name rules](#database-names).
 4. `SHOW DATABASE`: Shows the current used database. It will return `NULL` if no
    database is currently in use. You can also use `SHOW CURRENT DATABASE` for
    the same functionality. This command does not require any special privileges.
@@ -164,8 +166,11 @@ Users interact with multi-tenant features through specialized Cypher queries:
    transactions).
 7. `GRANT DATABASE name TO user_or_role`: Grants a user or role access to a
    specified database.
-8. `DENY DATABASE name FROM user_or_role`: Explicitly denies a user or role
-   access to a specified database.
+8. `DENY DATABASE name TO user_or_role`: Explicitly denies a user or role
+   access to a specified database. Available since Memgraph 3.15; the older
+   `FROM` form still works, but is deprecated, returns a `DeprecatedQuery`
+   warning [notification](/database-management/query-metadata#notifications),
+   and stops working in a release no earlier than Memgraph 3.16.
 9. `REVOKE DATABASE name FROM user_or_role`: Removes the database from the
    user's or role's database access list.
 10. `SET MAIN DATABASE name FOR user`: Sets a user's default (landing) database.
@@ -176,6 +181,36 @@ Users interact with multi-tenant features through specialized Cypher queries:
 13. `RESUME DATABASE name`: Rebuilds a suspended (COLD) tenant back to HOT with all
     data intact. See
     [Suspending and resuming databases](#suspending-and-resuming-databases-enterprise).
+
+### Database names
+
+`CREATE DATABASE` and `RENAME DATABASE` check the new database name. A valid
+name:
+
+- is 1 to 63 bytes long, counted in UTF-8 bytes, not characters;
+- has no control characters (bytes 0x00–0x1F and 0x7F), such as a tab or a
+  newline;
+- doesn't start or end with a space.
+
+Unicode letters, spaces inside the name and punctuation are allowed. Quote a
+name with spaces or punctuation in backticks, for example `` `a b..c/d` ``. A
+name with accented or non-Latin letters holds fewer than 63 characters, because
+each such letter takes more than one byte.
+
+An invalid name fails with an [`Invalid database name`](/help-center/errors/multi-tenancy#error-1)
+error, and no database is created or renamed:
+
+```cypher invalid
+CREATE DATABASE ` lead`;
+```
+
+```plaintext copy=false
+Invalid database name: a name must be 1-63 bytes long, contain no control characters, and not start or end with a space.
+```
+
+A database created by an earlier release under a name that breaks these rules
+still loads with its data. You can use it, drop it, or rename it to a valid
+name.
 
 ### Removing database access: DENY vs REVOKE
 
@@ -353,6 +388,9 @@ unindented access to databases.
 - The `RENAME DATABASE` command requires the `MULTI_DATABASE_EDIT` privilege and
   access to the `memgraph` database.
 - The new database name must not already exist.
+- The new name must follow the [database name rules](#database-names).
+  Otherwise, the rename fails with an `Invalid database name` error and the
+  database keeps its old name.
 - The old database name must exist.
 - This operation cannot be undone once completed.
 - All active connections to the database will continue to work seamlessly with
@@ -521,8 +559,8 @@ User-role mappings are simple maps located in the user. Renaming the database wi
 
 </Callout>
 
-Access to all databases can be granted or revoked using wildcards:
-`GRANT DATABASE * TO user;`, `DENY DATABASE * FROM user;` or 
+Access to all databases can be granted, denied, or revoked using wildcards:
+`GRANT DATABASE * TO user;`, `DENY DATABASE * TO user;` or
 `REVOKE DATABASE * FROM user;`.
 
 ### Multi-database queries and the memgraph database
@@ -676,6 +714,45 @@ with driver.session(database="db2") as session:
 ```
 
 The database selected with `USE DATABASE` stays selected for the client connection. A failed query or a rollback keeps it, including the Bolt `RESET` a driver sends after a failure. Switching to another user on the same connection (the driver re-authenticates, sending `LOGOFF` and `LOGON`) clears it. Queries then run on the database the new session requests, or on the new user's [main database](#users-main-database).
+
+### Databases without a valid license
+
+Multi-tenancy needs an Enterprise license. If the license is invalid, for
+example because it expired, the default `memgraph` database works as usual and
+every other database becomes read-only. Its data stays intact, and you can
+still open and read it:
+
+- **Works:** `USE DATABASE`, `SHOW DATABASE`, `SHOW DATABASES`, the driver's
+  `database` field, and the user's main database. On another database, queries
+  that read data or leave it unchanged also work, such as `MATCH`, `RETURN 1`,
+  `EXPLAIN`, `SHOW TRIGGERS`, `SHOW STREAMS`, and `CREATE SNAPSHOT`.
+- **Refused on a database other than `memgraph`:** queries that change data or
+  schema, such as `CREATE`, `MERGE`, `SET`, `DELETE`, creating or dropping an
+  index or constraint, `STORAGE MODE`, `DROP GRAPH`, changing triggers or
+  streams, and calling a procedure that writes. Setting or unsetting a
+  database-scoped [server-side
+  parameter](/database-management/server-side-parameters) (`SET PARAMETER`,
+  `UNSET PARAMETER`) and `SET GLOBAL TRANSACTION ISOLATION LEVEL` are refused
+  too. They fail with
+  `Database '<name>' is read-only without a valid license. Check your license status by running SHOW LICENSE INFO.`
+- **Refused everywhere:** `CREATE DATABASE`, `DROP DATABASE`,
+  `RENAME DATABASE`, `SUSPEND DATABASE`, and `RESUME DATABASE` fail with
+  `Access to multi-tenancy requires an enterprise, ai_platform, or oem license.`
+  A suspended database stays suspended until the license is valid. While more
+  than one database exists, `DELETE ALL PARAMETERS` is refused too, on
+  `memgraph` as well, because it would also delete the parameters of the
+  read-only databases. It fails with
+  `DELETE ALL PARAMETERS would also delete the parameters of databases that are read-only without a valid license. Unset parameters one at a time, or check your license status by running SHOW LICENSE INFO.`
+
+Memgraph checks the license when each query starts, including each query in an
+explicit transaction. A query that started while the license was valid
+finishes and commits. Once you
+[set a valid license](/database-management/enabling-memgraph-enterprise#providing-the-license),
+writes work again without a restart.
+
+Before Memgraph 3.15, `USE DATABASE`, `SHOW DATABASE`, and `SHOW DATABASES`
+were refused without a valid license, and writes through the driver's
+`database` field or the user's main database succeeded.
 
 ### Audit Logs
 

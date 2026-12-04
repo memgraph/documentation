@@ -46,17 +46,577 @@ guide.
 
 ## 🚀 Latest release
 
-### Lab v3.14.3 - November 19th, 2026
+### Memgraph v3.15.0 - December 9th, 2026
 
-<LabReleasesClient version="3.14.3" />
+{<h4 className="custom-header">⚠️ Breaking changes</h4>}
 
-### Lab v3.14.2 - November 3rd, 2026
+- The `apoc.export.json.all` and `apoc.export.json.graph` aliases call the new
+  `export` module and follow its arguments and output.
+  [APOC aliases](/advanced-algorithms/available-algorithms/export#apoc-aliases)
+  [#4531](https://github.com/memgraph/memgraph/pull/4531)
+  - Before: they called `export_util.json()` and `export_util.json_graph()`,
+    returned `path` and `data`, and wrote files that `apoc.import.json` could
+    read.
+  - Now: they return the `export` module's columns, such as `file` and
+    `nodes`, `apoc.export.json.graph` takes one graph map instead of two lists,
+    and `apoc.import.json` can't read their files.
+  - What to do: yield `file` instead of `path` and replace `write_properties`
+    with `writeNodeProperties`, or call `export_util.json()` or
+    `export_util.json_graph()` to keep the previous output.
+- A single lambda after `*KSHORTEST` is now the weight lambda, not a filter.
+  [K shortest paths filter](/advanced-algorithms/deep-path-traversal#k-shortest-paths-filter)
+  [#4861](https://github.com/memgraph/memgraph/pull/4861)
+  - Before: `*KSHORTEST (r, n | <filter>)` limited the search to the
+    relationships and nodes the filter allowed.
+  - Now: the same query raises an error that says to put the weight lambda
+    first.
+  - What to do: rewrite the filter as `(r, n | 1) (r, n | <filter>)`.
+- `SHOW PRIVILEGES` reports each deny as `STRONG DENY` or `WEAK DENY` in the
+  `effective` column.
+  [Show privileges](/database-management/authentication-and-authorization/role-based-access-control#show-privileges)
+  [#4912](https://github.com/memgraph/memgraph/pull/4912)
+  - Before: the `effective` column showed `DENY` for every deny.
+  - Now: it shows `STRONG DENY` for a deny made with `DENY` or `STRONG DENY`,
+    and `WEAK DENY` for a weak one.
+  - What to do: update scripts and checks that compare the `effective` column
+    with `DENY`.
+- Values set with `SET DATABASE SETTING` no longer survive a restart, except
+  the license and AWS settings.
+  [Change configuration during runtime](/database-management/configuration#change-configuration-during-runtime)
+  [#5013](https://github.com/memgraph/memgraph/pull/5013)
+  - Before: most run-time settings were stored and applied again at every
+    start, unless their flag was set.
+  - Now: each of these settings takes the value of its flag, or the flag's
+    default, at every start, and the first start after upgrading applies a
+    stored value only once.
+  - What to do: before the second restart after upgrading, set the matching
+    flag for every value to keep.
+- Promotion to MAIN no longer resumes a stopped TTL, so TTL can stay stopped
+  after upgrading until `ENABLE TTL` runs again.
+  [Time to live configuration](/querying/time-to-live#configuration)
+  [#5073](https://github.com/memgraph/memgraph/pull/5073)
+  - Before: every promotion to MAIN, after a failover or a restart, resumed
+    TTL.
+  - Now: promotion resumes TTL only where it was running, but a snapshot from
+    an earlier version can record a running TTL as stopped, so after
+    upgrading expired nodes can stop being deleted.
+  - What to do: once every instance runs the new version, run `ENABLE TTL;`
+    on MAIN in each database where TTL should run (after `USE DATABASE` for
+    one other than `memgraph`), which resumes it with its earlier
+    configuration.
+- `{*}` in a property privilege no longer removes the grants and denies on
+  named properties in the same rule.
+  [Wildcard and named properties in one rule](/database-management/authentication-and-authorization/role-based-access-control#wildcard-and-named-properties-in-one-rule)
+  [#5160](https://github.com/memgraph/memgraph/pull/5160)
+  - Before: a `GRANT`, `DENY` or `REVOKE` on `{*}` also removed the named
+    grants or denies in the rule.
+  - Now: `{*}` applies to a property only for the privileges it has no grant
+    or deny of its own for.
+  - What to do: remove a named grant or deny by naming the property, and check
+    scripts that relied on a `{*}` statement to clear named properties.
+- The name `memgraph_internal` is reserved for the new internal system user,
+  in any letter case, even when `--system-user-internal-hash-file` isn't set.
+  [Reserved name](/database-management/authentication-and-authorization/users#reserved-name)
+  [Upgrade guide](/database-management/upgrades/specific-versions#v315---reserved-memgraph_internal-name)
+  [#5170](https://github.com/memgraph/memgraph/pull/5170)
+  - Before: `memgraph_internal` was an ordinary name for a user, a role, or an
+    LDAP or SSO user or group.
+  - Now: Memgraph refuses to create it or to log in an LDAP or SSO user that
+    returns it, and one stored before the upgrade still works but stops
+    Memgraph from starting when `--system-user-internal-hash-file` is set.
+  - What to do: before upgrading, rename `memgraph_internal` users and roles
+    on MAIN and in the identity provider, and change scripts that create the
+    name.
+- `SHOW PRIVILEGES FOR <user>` shows one resolved row per label, edge-type,
+  and property rule, combining the user's own entries with those of the roles
+  that cover the queried database. Each description names what the user and
+  their roles resolve to, and says `WEAKLY DENIED` for a weak deny.
+  [Show privileges](/database-management/authentication-and-authorization/role-based-access-control#show-privileges)
+  [#5182](https://github.com/memgraph/memgraph/pull/5182)
+  - Before: a user's label, edge-type, and property rows listed the user's and
+    each role's entries separately, and property rows included roles that
+    don't cover the queried database.
+  - Now: each row shows the result for one rule on the queried database.
+  - What to do: to see a role's own entries, run `SHOW PRIVILEGES FOR <role>`.
+- An unquoted `true` or `false` used as a name keeps the spelling you wrote.
+  [#5187](https://github.com/memgraph/memgraph/pull/5187)
+  - Before: an unquoted `false` used as a map key, property, label,
+    relationship type or variable was read as `true`, so `RETURN {false: 1}`
+    returned `{true: 1}`.
+  - Now: it stays `false`. `RETURN false` still returns the boolean.
+  - What to do: names stored as `true` this way aren't renamed. Before
+    upgrading, check your data, `SHOW TRIGGERS`, `SHOW USERS` and `SHOW ROLES`
+    for names you wrote as unquoted `false`.
+- Without a valid license, databases other than the default `memgraph`
+  database are read-only, also when a client reaches them through the
+  driver's `database` field or the user's main database.
+  [Databases without a valid license](/database-management/multi-tenancy#databases-without-a-valid-license)
+  [#5208](https://github.com/memgraph/memgraph/pull/5208)
+  - Before: without a valid license, queries to other databases ran as
+    usual, writes and schema changes included.
+  - Now: queries that change data or schema on a database other than
+    `memgraph` are refused until a valid license is set, while reads and the
+    `memgraph` database work as usual.
+  - What to do: renew the license before it expires and set the new key as
+    shown in
+    [Providing the license](/database-management/enabling-memgraph-enterprise#providing-the-license),
+    and until then write only to the `memgraph` database.
+- `link_prediction` saves and loads only model weights.
+  [`load_model()`](/advanced-algorithms/available-algorithms/gnn_link_prediction#load_model)
+  [#5299](https://github.com/memgraph/memgraph/pull/5299)
+  - Before: `load_context()` loaded the whole saved model, which could run
+    arbitrary code.
+  - Now: it loads only weights, so models saved by earlier versions can't be
+    loaded.
+  - What to do: train saved models again.
+- User profiles assigned with uppercase letters in the username now apply,
+  and profile commands ignore the username's letter case.
+  [v3.15 upgrade guide](/database-management/upgrades/specific-versions#v315---profile-assignments-with-uppercase-letters)
+  [#5305](https://github.com/memgraph/memgraph/pull/5305)
+  - Before: a profile assigned with `SET PROFILE FOR TestUser TO p` was
+    ignored, and its sessions and memory limits never applied.
+  - Now: the profile applies to the user `testuser`, so connections and
+    queries can be refused at its limits.
+  - What to do: before upgrading, check `SHOW USERS FOR PROFILE` for usernames
+    with uppercase letters and users listed under several spellings, and
+    settle them as the upgrade guide describes.
+- Database names have rules.
+  [#5336](https://github.com/memgraph/memgraph/pull/5336)
+  - Before: `CREATE DATABASE` and `RENAME DATABASE` accepted any name,
+    including an empty one or one with a newline.
+  - Now: they refuse a name that is empty, longer than 63 bytes, contains a
+    control character, or starts or ends with a space.
+  - What to do: change scripts that create such names. Existing databases
+    with such a name still load and can be renamed or dropped.
+- The MAGE CUDA and cuGraph Linux packages need CUDA Toolkit 13.4 or newer on
+  the host, and the cuGraph package also needs the RAPIDS 26.10 libraries.
+  [MAGE Linux packages](/getting-started/install-memgraph/direct-download-links#mage-linux-packages)
+  [#5445](https://github.com/memgraph/memgraph/pull/5445)
+  - Before: the cuGraph package was built against CUDA 13.1 and RAPIDS
+    25.12.
+  - Now: its modules don't load without CUDA Toolkit 13.4 and the RAPIDS
+    26.10 libraries in `/opt/conda/lib`.
+  - What to do: upgrade the CUDA Toolkit and install the RAPIDS 26.10
+    libraries before upgrading the packages.
+- Text search rejects a term that starts and ends with `/`, such as
+  `data.path:/usr/`, as a regular expression.
+  [Text search](/querying/text-search#query-text-index)
+  [#5526](https://github.com/memgraph/memgraph/pull/5526)
+  - Before: such a term was searched as ordinary text.
+  - Now: `text_search.search`, `text_search.search_all`,
+    `text_search.aggregate` and their `_edges` variants fail with
+    `Regex queries are not allowed.`
+  - What to do: put the term in double quotes, such as `data.path:"/usr/"`,
+    or escape its first slash.
+- A phrase prefix on a named property needs at least two terms, so a
+  single-term phrase prefix such as `data.title:"wolf"*` fails.
+  [Phrase prefix and slop](/querying/text-search#phrase-prefix-and-slop)
+  [#5526](https://github.com/memgraph/memgraph/pull/5526)
+  - Before: it matched the whole term, the same as `data.title:wolf`.
+  - Now: the query fails with an error saying the phrase does not produce at
+    least two terms.
+  - What to do: use `data.title:wolf` to match the whole term, or
+    `text_search.fuzzy_phrase_search` to match it as a prefix.
 
-<LabReleasesClient version="3.14.2" />
+{<h4 className="custom-header">
+✨ New features</h4>}
 
-### Lab v3.14.1 - October 26th, 2026
+- The `export` module exports the whole graph, chosen nodes and relationships,
+  or a projected subgraph as JSON for other systems to read, to a file or as a
+  string in the query result. A file export doesn't hold the JSON in memory,
+  and `apoc.export.json.data` maps to `export.json_data()`.
+  [export](/advanced-algorithms/available-algorithms/export)
+  [#4531](https://github.com/memgraph/memgraph/pull/4531)
+- ASYNC replicas catch up from durability files in rounds spaced by the new
+  `--replication-async-recovery-interval-sec` flag (default 10 seconds)
+  instead of receiving each transaction as it commits, so the data-loss window
+  when failing over to an ASYNC replica is at least that interval. Under
+  constant writes, `SHOW REPLICAS` shows a healthy ASYNC replica as `invalid`
+  most of the time. `--replication-replica-check-frequency-sec` must be
+  between 1 and 86400, so `0`, which used to turn the check off, fails startup.
+  [ASYNC replication mode](/database-management/clustering/replication/how-replication-works#async-replication-mode)
+  [#4694](https://github.com/memgraph/memgraph/pull/4694)
+- `*KSHORTEST` takes a weight lambda and an optional total weight variable, as
+  in `*KSHORTEST (r, n | r.weight) total_weight`, and returns paths cheapest
+  first, then by fewest hops.
+  [K shortest paths](/advanced-algorithms/deep-path-traversal#order-paths-by-weight)
+  [#4861](https://github.com/memgraph/memgraph/pull/4861)
+- `WEAK DENY` denies a privilege, label, edge type or property unless a
+  matching grant from another of the user's roles, or from the user, overrides
+  it. `DENY` stays absolute, as `STRONG DENY`. In a replication cluster,
+  upgrade every REPLICA to 3.15 before the MAIN.
+  [Make a deny overridable](/database-management/authentication-and-authorization/role-based-access-control#make-a-deny-overridable)
+  [#4912](https://github.com/memgraph/memgraph/pull/4912)
+- Data instances export replication health gauges: each REPLICA's state and
+  lag, the instance's role, and whether it accepts writes. `SHOW REPLICATION
+  ROLE` has a new `writeable` column.
+  [Replication metrics](/database-management/monitoring#replication-metrics)
+  [#5024](https://github.com/memgraph/memgraph/pull/5024)
+- Prometheus metrics for the running build (`memgraph_build_info`), the
+  memory limit and the memory tracked against it
+  (`memgraph_memory_limit_bytes`, `memgraph_memory_tracked_bytes`), and the
+  license expiry time (`memgraph_license_expiry_timestamp_seconds`). Use them
+  to see which version each instance runs, alert on memory headroom, and warn
+  before the license expires.
+  [General metrics](/database-management/monitoring#general-metrics)
+  [#5030](https://github.com/memgraph/memgraph/pull/5030)
+- `memgraph_query_duration_seconds` is a histogram of each query's server time
+  from parsing to its last result or commit, by `outcome` (`success`,
+  `failure` or `aborted`), so query latency now includes planning, lock waits,
+  the commit and failed queries. `SHOW METRICS INFO` reports it as p50, p90
+  and p99 rows of `QueryDurationSuccess`, `QueryDurationFailure` and
+  `QueryDurationAborted`.
+  [Query metrics](/database-management/monitoring#query-metrics)
+  [#5033](https://github.com/memgraph/memgraph/pull/5033)
+- `memgraph_aborted_queries_total` counts aborted queries per database by
+  `reason` (`memory_limit`, `timeout`, `terminated` or `shutdown`), so
+  dashboards can tell a stressed instance from bad input. `SHOW METRICS INFO`
+  lists one `AbortedQueries` counter per reason. A procedure stopped by a
+  timeout, termination or shutdown now returns the standard abort error
+  instead of its own error message.
+  [Transaction metrics](/database-management/monitoring#transaction-metrics)
+  [#5033](https://github.com/memgraph/memgraph/pull/5033)
+- Added the `memgraph_replication_failures_total` metric, which counts
+  commits a SYNC or STRICT_SYNC replica didn't confirm, by replica,
+  outcome (`committed` or `aborted`) and reason.
+  [Monitoring](/database-management/monitoring#replication-metrics)
+  [#5048](https://github.com/memgraph/memgraph/pull/5048)
+- Coordinators now export Raft gauges on the OpenMetrics endpoint: the
+  current term, whether a leader is known, and, from the leader, each
+  follower's log lag.
+  [Monitoring](/database-management/monitoring#raft-gauges)
+  [#5059](https://github.com/memgraph/memgraph/pull/5059)
+- The internal system user, `memgraph_internal`, lets automation such as the
+  Kubernetes operator log in on data instances and coordinators, enabled with
+  `--system-user-internal-hash-file`. `CREATE USER` and `SET PASSWORD` accept
+  pre-hashed pbkdf2-sha256 passwords, also with `--fips-mode`, which used to
+  reject every pre-hashed password. With `--fips-mode`, an instance without a
+  valid license starts instead of refusing to, and accepts only the queries
+  that show or set the license, also when the license expires while it runs.
+  [Internal system user](/database-management/authentication-and-authorization/users#internal-system-user)
+  [#5170](https://github.com/memgraph/memgraph/pull/5170)
+- `DENY DATABASE <name> TO <user_or_role>` matches the other `DENY`
+  statements. `DENY DATABASE ... FROM` still works, but is deprecated, returns
+  a `DeprecatedQuery` warning and stops working in 3.16 at the earliest.
+  [Cypher queries for multi-tenancy](/database-management/multi-tenancy#cypher-queries-for-multi-tenancy)
+  [#5178](https://github.com/memgraph/memgraph/pull/5178)
+- `cross_database.s3()` takes an optional `bucket_owner` key in its `config`
+  map, a 12-digit AWS account ID. When it's set, the read fails if the bucket
+  belongs to another account.
+  [`s3()`](/advanced-algorithms/available-algorithms/cross_database#s3)
+  [#5293](https://github.com/memgraph/memgraph/pull/5293)
+- New metrics show why throughput drops: worker pool use, how long a running
+  snapshot or garbage collection has taken, the age of the oldest open
+  transaction, the last snapshot time, and snapshot failures by reason.
+  [System metrics](/database-management/monitoring#system-metrics)
+  [#5401](https://github.com/memgraph/memgraph/pull/5401)
+- Added per-database histograms for the time to start a transaction, the
+  time a write commit waits for the commit locks, and the time to commit:
+  `memgraph_transaction_begin_seconds`, `memgraph_commit_lock_wait_seconds`
+  and `memgraph_commit_seconds`.
+  [Transaction metrics](/database-management/monitoring#transaction-metrics)
+  [#5405](https://github.com/memgraph/memgraph/pull/5405)
+- `MATCH` can now follow `OPTIONAL MATCH` without a `WITH` between them. Where
+  the `OPTIONAL MATCH` finds nothing, a `MATCH` that uses its variables returns
+  no row.
+  [OPTIONAL MATCH clause](/querying/clauses/optional-match#3-use-match-after-optional-match)
+  [#5407](https://github.com/memgraph/memgraph/pull/5407)
+- The `memgraph/memgraph` and `memgraph/memgraph-mage` Docker images include
+  Memgraph Agent (`mgagent`), so you can run it in the Memgraph container with
+  `docker exec`. `mgconsole` is updated to 1.7.3.
+  [Use Memgraph Agent in the Memgraph Docker image](/memgraph-agent#use-memgraph-agent-in-the-memgraph-docker-image)
+  [#5416](https://github.com/memgraph/memgraph/pull/5416)
+- `ORDER BY`, `SKIP` and `LIMIT` can now stand as their own clauses before
+  another clause, for example `MATCH (n) ORDER BY n.age LIMIT 10 RETURN n`.
+  Each keeps every variable in scope, and a query cannot end with one.
+  [WITH clause](/querying/clauses/with#4-standalone-order-by-skip-and-limit)
+  [#5444](https://github.com/memgraph/memgraph/pull/5444)
 
-<LabReleasesClient version="3.14.1" />
+{<h4 className="custom-header">🐞 Bug fixes</h4>}
+
+- With an `AI_PLATFORM` license, read queries that sort, deduplicate or
+  aggregate vector-indexed embeddings stay within the memory limit instead of
+  failing well below it.
+  [#4780](https://github.com/memgraph/memgraph/pull/4780)
+- `*KSHORTEST` no longer returns a path that ends at a node the user has no
+  label permission to read.
+  [#4860](https://github.com/memgraph/memgraph/pull/4860)
+- `--query-execution-timeout-sec` and `query.timeout` accept only values from
+  0 (no limit) to 1000000000, so a larger value no longer makes every slow
+  query time out at once. Memgraph refuses to start with an out-of-range flag.
+  [#5013](https://github.com/memgraph/memgraph/pull/5013)
+- A running TTL keeps running after a restart.
+  [#5073](https://github.com/memgraph/memgraph/pull/5073)
+- `*KSHORTEST` under `USING HOPS LIMIT` returns only the paths it has proven to
+  be the shortest, instead of sometimes returning a longer path in place of a
+  shorter one.
+  [#5116](https://github.com/memgraph/memgraph/pull/5116)
+- A write that hits a memory limit while changing nodes covered by a point
+  index fails with "Memory limit exceeded", and the instance keeps running.
+  [#5140](https://github.com/memgraph/memgraph/pull/5140)
+- A read query that hits a memory limit while reading nodes that other
+  transactions changed since it started fails with "Memory limit exceeded",
+  and the instance keeps running.
+  [#5146](https://github.com/memgraph/memgraph/pull/5146)
+- An instance with lightweight edges (`--storage-light-edge=true`) whose
+  snapshot recovery hits the memory limit fails recovery with "Memory limit
+  exceeded" instead of crashing.
+  [#5147](https://github.com/memgraph/memgraph/pull/5147)
+- A query that pairs one pattern with another whose own variables are
+  compared to each other returns the matching rows instead of an empty result.
+  [#5169](https://github.com/memgraph/memgraph/pull/5169)
+- `CREATE USER` and `SET PASSWORD` refuse a password that starts with a hash
+  prefix such as `bcrypt:` but isn't a valid hash, instead of storing it as a
+  plaintext password.
+  [#5170](https://github.com/memgraph/memgraph/pull/5170)
+- A map literal that reads two or more properties of the same variable
+  returns each node's own properties instead of repeating the first node's.
+  [#5181](https://github.com/memgraph/memgraph/pull/5181)
+- Tenant databases on a replica use the replica's own per-database flags, as
+  its default database already did, instead of the values MAIN sent and the
+  built-in defaults, so every instance in a cluster needs the same
+  per-database flags.
+  [#5192](https://github.com/memgraph/memgraph/pull/5192)
+- A replica no longer deletes its users, roles and databases when MAIN's
+  license becomes invalid.
+  [#5195](https://github.com/memgraph/memgraph/pull/5195)
+- Memgraph starts when `--storage-snapshot-interval` is a CRON expression and
+  the Memgraph Enterprise license isn't valid, including one that lapses while
+  Memgraph runs. Until the license is valid, it logs an error and takes
+  snapshots on a fixed period read from the CRON expression.
+  [#5204](https://github.com/memgraph/memgraph/pull/5204)
+- A database created after `storage.snapshot.interval` changes at run time
+  uses the new interval instead of the one Memgraph started with.
+  [#5204](https://github.com/memgraph/memgraph/pull/5204)
+- Time-to-live no longer deletes data while the license is invalid, and
+  catches up on its next run once the license is valid again.
+  [#5205](https://github.com/memgraph/memgraph/pull/5205)
+- When MAIN restarts without a valid Enterprise license, writes to every
+  database, not only `memgraph`, reach the replicas once the license is valid
+  again, without another restart.
+  [#5206](https://github.com/memgraph/memgraph/pull/5206)
+- The metrics endpoints, in both JSON and OpenMetrics format, serve metrics
+  only with a valid Enterprise license, as they did before Memgraph 3.11.
+  [#5207](https://github.com/memgraph/memgraph/pull/5207)
+- `llm.complete()` without a configured model (`config.model` or
+  `LITELLM_MODEL`) uses `openai/gpt-5.6-terra` instead of `gpt-5-mini`, which
+  OpenAI removes from its API on December 11, 2026.
+  [#5219](https://github.com/memgraph/memgraph/pull/5219)
+- A filter on a nested property returns the same rows whether or not an index
+  on that path exists.
+  [#5222](https://github.com/memgraph/memgraph/pull/5222)
+- A database's tracked graph memory (`graph_memory_tracked`) matches the
+  global total after a vector-indexed property is overwritten or removed, and
+  `SET n += {...}` and `SET n = {...}` on nodes apply
+  `--storage-delta-on-identical-property-update` instead of its inverse.
+  [#5229](https://github.com/memgraph/memgraph/pull/5229)
+- Invalid query input, such as `duration('PXYZ')`, is reported to Bolt
+  clients as a `ClientError`, so drivers no longer retry it.
+  [#5231](https://github.com/memgraph/memgraph/pull/5231)
+- A `USING HOPS LIMIT` query no longer crashes Memgraph when another
+  transaction changes the relationships of a node it reads.
+  [#5248](https://github.com/memgraph/memgraph/pull/5248)
+- Datetimes in the hour that daylight saving time skips or repeats convert
+  instead of raising an error, cron schedules no longer run back to back
+  through the repeated hour, and a scheduled task that fails is tried again at
+  its next run instead of stopping Memgraph. A zoned datetime keeps the
+  timezone it names.
+  [#5298](https://github.com/memgraph/memgraph/pull/5298)
+- A SYNC replica that replicated a transaction successfully is no longer
+  marked as behind right after it.
+  [#5307](https://github.com/memgraph/memgraph/pull/5307)
+- `GRANT`, `DENY` and `REVOKE` with the `COORDINATOR` privilege, removed in
+  Memgraph 3.13, fail with an error that points to `COORDINATOR_READ` and
+  `COORDINATOR_WRITE` instead of a generic parse error.
+  [#5327](https://github.com/memgraph/memgraph/pull/5327)
+- `DUMP DATABASE` writes floats so that importing the dump restores the same
+  values, including large, integral and non-finite ones.
+  [#5334](https://github.com/memgraph/memgraph/pull/5334)
+- An index scan no longer misses a node or relationship when another
+  transaction writes the same value to its indexed property while the scan is
+  running, and a unique constraint no longer accepts a duplicate value after
+  garbage collection.
+  [#5343](https://github.com/memgraph/memgraph/pull/5343)
+- A Memgraph container that stops on a fatal error, such as one from the
+  official Docker images, exits with the standard abort status 134 instead of
+  133 or 139, and prints its error message first.
+  [#5344](https://github.com/memgraph/memgraph/pull/5344)
+- Without a valid Enterprise license, `SHOW REPLICAS` shows the replication
+  status of every database in `data_info`, and `system_info` shows the status
+  instead of `null`, as with a license.
+  [#5350](https://github.com/memgraph/memgraph/pull/5350)
+- Reaching the memory limit while Memgraph reads or writes its internal stores
+  (users and roles, settings, server-side parameters, triggers and streams) no
+  longer hangs later writes to that store or crashes Memgraph.
+  [#5368](https://github.com/memgraph/memgraph/pull/5368)
+- After an S3 query (`LOAD CSV` or `LOAD PARQUET` from `s3://`) fails on the
+  memory limit, later S3 queries no longer crash Memgraph.
+  [#5372](https://github.com/memgraph/memgraph/pull/5372)
+- With an edge index, a pattern whose end node is already bound, or a
+  self-loop such as `MATCH (n)-[:T]->(n)`, no longer returns relationships
+  that don't touch that node.
+  [#5406](https://github.com/memgraph/memgraph/pull/5406)
+- `propertySize()` on a relationship no longer hangs while another
+  transaction writes that relationship.
+  [#5413](https://github.com/memgraph/memgraph/pull/5413)
+- Creating a text index that names the same property twice now raises an
+  error; before, the property was indexed as missing.
+  [#5415](https://github.com/memgraph/memgraph/pull/5415)
+- `reverse()` accepts a list and returns its elements in reverse order.
+  [#5425](https://github.com/memgraph/memgraph/pull/5425)
+- A session with roles but no user, such as a single sign-on login, now
+  needs the `IMPERSONATE_USER` privilege and access to the database to
+  impersonate another user.
+  [#5432](https://github.com/memgraph/memgraph/pull/5432)
+- With an `AI_PLATFORM` license, a read-only query that reads several
+  properties of a node or relationship at once no longer copies its
+  vector-indexed embedding into memory, so it stays within the memory limit.
+  [#5450](https://github.com/memgraph/memgraph/pull/5450)
+- A query whose only graph access is a point index scan is now reported as
+  a read query, not as a read and a write.
+  [#5455](https://github.com/memgraph/memgraph/pull/5455)
+- A snapshot interrupted by a crash no longer leaves a file that looks like
+  a corrupted snapshot. Snapshots are written under a `.tmp` name until
+  complete, and leftover `.tmp` files are deleted at the next startup.
+  [#5492](https://github.com/memgraph/memgraph/pull/5492)
+- A query module procedure that reaches the memory limit while reading values,
+  such as a node's properties, fails with a memory limit error instead of
+  stopping Memgraph.
+  [#5509](https://github.com/memgraph/memgraph/pull/5509)
+- Fixed a crash when a trigger ran out of memory while reading a large list
+  of changes, such as `updatedVertices` after a big update. The transaction
+  now fails with a memory limit error and Memgraph keeps running. Trigger
+  change lists also take about half the memory they used to.
+  [#5510](https://github.com/memgraph/memgraph/pull/5510)
+- A coordinator that is scraped for metrics while it shuts down no longer
+  crashes.
+  [#5514](https://github.com/memgraph/memgraph/pull/5514)
+- Fixed a memory leak that made Memgraph's memory use grow over time when
+  nearly all queries read nodes or relationships without naming any label,
+  property or relationship type, such as `MATCH (n) RETURN n`.
+  [#5515](https://github.com/memgraph/memgraph/pull/5515)
+- MAGE cuGraph modules now run on every supported NVIDIA GPU generation,
+  Turing through Blackwell, instead of Turing only.
+  [#5523](https://github.com/memgraph/memgraph/pull/5523)
+- Text search now applies the phrase prefix (`"…"*`) and slop (`"…"~N`)
+  modifiers to a named property, such as `data.title:"big bad wo"*`, where
+  earlier versions ran an exact phrase.
+  [#5526](https://github.com/memgraph/memgraph/pull/5526)
+- The `link_prediction` module no longer runs string node-feature properties
+  as Python code. It parses them as numeric literals and rejects a value
+  that isn't a list of numbers.
+  [#5530](https://github.com/memgraph/memgraph/pull/5530)
+
+{<h4 className="custom-header">🛠️ Improvements</h4>}
+
+- `*KSHORTEST` path expansion uses less memory and runs faster when it returns
+  many paths, most of all with a large `|k`.
+  [#5121](https://github.com/memgraph/memgraph/pull/5121)
+- Traversing the relationships of a node with a very high degree (a
+  supernode) uses much less memory while the query runs. Results are
+  unchanged, including the order relationships come back in.
+  [#5154](https://github.com/memgraph/memgraph/pull/5154)
+- A `RETURN` or `WITH` that reads several properties of the same node or
+  relationship reads them in one pass over its properties instead of one pass
+  per property. `--query-cache-properties=false` turns this off.
+  [`--query-cache-properties`](/querying/query-plan#query-cache-propertiestrue)
+  [#5155](https://github.com/memgraph/memgraph/pull/5155)
+- `*KSHORTEST` path expansion runs faster, most of all with a weight lambda or a
+  large `|k`.
+  [#5159](https://github.com/memgraph/memgraph/pull/5159)
+- A `RETURN` or `WITH` that sorts and limits evaluates its projected
+  expressions only for the rows it returns, so a costly expression no longer
+  runs for rows the `LIMIT` discards. Building a string with `reduce` no
+  longer slows down sharply as the list grows. An expression that would fail
+  only on a row that `SKIP` or `LIMIT` discards no longer raises an error.
+  [#5161](https://github.com/memgraph/memgraph/pull/5161)
+- When no license is valid, `SHOW LICENSE INFO` says why each license source
+  was rejected, instead of "You have not provided any license!". Memgraph logs
+  a lost or rejected license once as an error instead of repeating warnings,
+  and warns once a day in the last 30 days before the license expires.
+  [License information](/database-management/server-stats#license-information)
+  [License key expiry](/database-management/enabling-memgraph-enterprise#license-key-expiry)
+  [#5194](https://github.com/memgraph/memgraph/pull/5194)
+- Without a valid license, `USE DATABASE`, `SHOW DATABASE` and
+  `SHOW DATABASES` work instead of being refused, so every database can
+  still be listed, opened and read.
+  [Databases without a valid license](/database-management/multi-tenancy#databases-without-a-valid-license)
+  [#5208](https://github.com/memgraph/memgraph/pull/5208)
+- A breadth-first expansion from a single source (`*BFS`) runs faster, the
+  more so the higher the degree of the nodes it walks through. Results are
+  unchanged, including the order relationships come back in.
+  [#5214](https://github.com/memgraph/memgraph/pull/5214)
+- HTTPS requests that Memgraph sends for telemetry and license reporting
+  require TLS 1.2 or newer, as file downloads already did.
+  [#5241](https://github.com/memgraph/memgraph/pull/5241)
+- A query that a memory limit stops while one of Memgraph's internal hash
+  tables grows fails without leaving that table corrupted.
+  [#5339](https://github.com/memgraph/memgraph/pull/5339)
+- Under property-level permissions, a query that returns several properties
+  of the same node checks the permissions once per node, not once per
+  property.
+  [#5414](https://github.com/memgraph/memgraph/pull/5414)
+- Deleting a relationship of a node with many relationships no longer reads
+  every other relationship of its endpoints, so workloads that repeatedly
+  delete and recreate relationships to such nodes write faster on MAIN, and
+  REPLICAs catch up faster during recovery.
+  [#5424](https://github.com/memgraph/memgraph/pull/5424)
+- An aggregation that reads the same property of a node or relationship more
+  than once, such as the sum, average, minimum and maximum of one value, reads
+  it once per row instead of once per mention. `--query-cache-properties=false`
+  turns this off.
+  [`--query-cache-properties`](/querying/query-plan#query-cache-propertiestrue)
+  [#5431](https://github.com/memgraph/memgraph/pull/5431)
+- A `WHERE` that names the same property more than once, such as a range
+  written as two comparisons, reads that property once per row, and the
+  `RETURN` or aggregation after it reuses the value. `EXPLAIN` and `PROFILE`
+  show this as a `CacheProperties` operator.
+  [`--query-cache-properties`](/querying/query-plan#query-cache-propertiestrue)
+  [#5433](https://github.com/memgraph/memgraph/pull/5433)
+- Upgraded PyTorch to 2.15.0 in MAGE, and the cuGraph image to CUDA 13.4
+  and RAPIDS 26.10. GPU images need NVIDIA driver 580 or newer. MAGE also
+  ships `openai` 3.51.0 (was 2.54.0), so custom Python modules that use
+  `openai` may need changes.
+  [cuGraph support](/getting-started/install-memgraph/docker#advanced-cugraph-support)
+  [#5445](https://github.com/memgraph/memgraph/pull/5445)
+- `keys()`, and the permission check on `SET n = ...` and `SET n += ...`, no
+  longer rebuild a vector-indexed property out of the index, so they no
+  longer copy an embedding's floats for each node or relationship they read.
+  [#5457](https://github.com/memgraph/memgraph/pull/5457)
+- A `WITH` or `RETURN` that projects a node or relationship variable keeps
+  its type, so its properties are read in one pass. Reusing such a variable
+  in a pattern that needs another type now fails with "Type mismatch" when
+  the query is analyzed, where before the query ran and returned no rows if
+  no row reached that pattern.
+  [#5467](https://github.com/memgraph/memgraph/pull/5467)
+- Latency histograms have five more buckets, up to one hour, so slow
+  operations such as snapshot creation, recovery and long queries report
+  real percentiles instead of `+Inf` in Prometheus or `inf` in
+  `SHOW METRICS INFO`. Metric names and the existing bucket bounds don't
+  change.
+  [#5474](https://github.com/memgraph/memgraph/pull/5474)
+- Reading several properties of one node or relationship in a single pass
+  is faster when each one names a property of that node or relationship,
+  not a field inside a nested map.
+  [#5494](https://github.com/memgraph/memgraph/pull/5494)
+- The Memgraph and MAGE Docker images start in `/home/memgraph`, so relative
+  paths in queries and `docker exec` commands resolve there.
+  [#5495](https://github.com/memgraph/memgraph/pull/5495)
+- Text search finds the nodes or edges that have a property, whatever its
+  value, with `data.<property>:*`.
+  [Query text index](/querying/text-search#query-text-index)
+  [#5526](https://github.com/memgraph/memgraph/pull/5526)
+- The `cardinality` aggregation of text search returns an estimate that is
+  exact for small counts and within about 2% above about 200 distinct values.
+  Before 3.15, the estimate was closer to the exact count.
+  [Aggregations](/querying/text-search#aggregations)
+  [#5526](https://github.com/memgraph/memgraph/pull/5526)
+
+### Lab v3.15.0 - December 9th, 2026
+
+<LabReleasesClient version="3.15.0" />
+
+## Previous releases
 
 ### Memgraph v3.14.0 - October 21st, 2026
 
@@ -468,11 +1028,21 @@ guide.
 - Queries that evaluate expressions, including filters, run faster.
   [#5014](https://github.com/memgraph/memgraph/pull/5014)
 
+### Lab v3.14.3 - November 19th, 2026
+
+<LabReleasesClient version="3.14.3" />
+
+### Lab v3.14.2 - November 3rd, 2026
+
+<LabReleasesClient version="3.14.2" />
+
+### Lab v3.14.1 - October 26th, 2026
+
+<LabReleasesClient version="3.14.1" />
+
 ### Lab v3.14.0 - October 21st, 2026
 
 <LabReleasesClient version="3.14.0" />
-
-## Previous releases
 
 ### Memgraph v3.13.2 - October 9th, 2026
 
