@@ -1,13 +1,13 @@
 ---
 title: OPTIONAL MATCH clause
-description: Understand the use of OPTIONAL MATCH in Memgraph. Detailed docs breaking down complex concepts into understandable fragments.
+description: Match patterns that may not exist with OPTIONAL MATCH, which returns null for the missing parts instead of dropping the row.
 ---
 
 # OPTIONAL MATCH clause
 
 The `MATCH` clause can be modified by prepending the `OPTIONAL` keyword.
-`OPTIONAL MATCH` clause behaves the same as a regular `MATCH`, but when it fails to find the pattern,
-missing parts of the pattern will be filled with null values.
+The `OPTIONAL MATCH` clause behaves the same as a regular `MATCH`, but when it fails to find the pattern,
+missing parts of the pattern are filled with `null` values.
 
 1. [Get optional relationships](#1-get-optional-relationships) <br />
 2. [Optional typed and named relationship](#2-optional-typed-and-named-relationship) <br />
@@ -18,13 +18,13 @@ missing parts of the pattern will be filled with null values.
 The following examples are executed with this dataset. You can create this dataset
 locally by executing the queries at the end of the page: [Dataset queries](#dataset-queries).
 
-![Data set](/pages/querying/clauses/data_set.png)
+![Graph of three Country nodes and three Person nodes, John, Harry and Anna, connected by WORKING_IN, LIVING_IN and FRIENDS_WITH relationships](/pages/querying/clauses/data_set.png)
 
 ## 1. Get optional relationships
 
-Using `OPTIONAL MATCH` when returning a relationship that doesn't exist will return the default value `NULL` instead.
+Using `OPTIONAL MATCH` when returning a relationship that doesn't exist returns the default value `null` instead.
 
-The returned property of an optional element that is `NULL` will also be `NULL`:
+The returned property of an optional element that is `null` is also `null`:
 
 ```cypher
 MATCH (c1:Country {name: 'France'})
@@ -48,21 +48,21 @@ The `OPTIONAL MATCH` clause allows you to use the same conventions as `MATCH` wh
 
 ```cypher
 MATCH (c:Country {name: 'United Kingdom'})
-OPTIONAL MATCH (c)-[r:LIVES_IN]->()
+OPTIONAL MATCH (c)-[r:LIVING_IN]->()
 RETURN c.name, r;
 ```
 
 Output:
 
-```nocopy
-+----------------+----------------+
-| c.name         | r              |
-+----------------+----------------+
-| United Kingdom | Null           |
-+----------------+----------------+
+```plaintext copy=false
++------------------+------------------+
+| c.name           | r                |
++------------------+------------------+
+| "United Kingdom" | Null             |
++------------------+------------------+
 ```
 
-Because there are no outgoing relationships of type `LIVES_IN` for the node, the value of r is `null` while the value of `country.name` is `'United Kingdom'`.
+Because there are no outgoing relationships of type `LIVING_IN` for the node, the value of `r` is `null` while the value of `c.name` is `'United Kingdom'`.
 
 ## 3. Use MATCH after OPTIONAL MATCH
 
@@ -120,8 +120,8 @@ Output:
 
 ## Dataset queries
 
-We encourage you to try out the examples by yourself.
-You can get our dataset locally by executing the following query block.
+Try out the examples by yourself.
+You can get the dataset locally by executing the following query block.
 
 ```cypher
 MATCH (n) DETACH DELETE n;
