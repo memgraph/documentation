@@ -255,6 +255,10 @@ WITH n ORDER BY n.name DESC
 RETURN collect(n.name) AS names;
 ```
 
+Since Memgraph 3.15, you can leave out the `WITH` and write `ORDER BY`, `SKIP`
+and `LIMIT` on their own between clauses. See [standalone ORDER BY, SKIP and
+LIMIT](/querying/clauses/with#4-standalone-order-by-skip-and-limit).
+
 ### Aggregating
 
 Cypher has functions for aggregating data. Memgraph currently supports the

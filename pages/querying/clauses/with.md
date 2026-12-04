@@ -9,7 +9,8 @@ The `WITH` is used to chain together parts of a query, piping the results from o
 
 1. [Filter on aggregate functions](#1-filter-on-aggregate-functions) <br />
 2. [Sorting results](#2-sorting-results) <br />
-3. [Limited path searches](#3-limited-path-searches)
+3. [Limited path searches](#3-limited-path-searches) <br />
+4. [Standalone ORDER BY, SKIP and LIMIT](#4-standalone-order-by-skip-and-limit)
 
 ## Dataset
 
@@ -125,6 +126,131 @@ Output:
 | United Kingdom |
 +----------------+
 ```
+
+## 4. Standalone ORDER BY, SKIP and LIMIT
+
+`ORDER BY`, `SKIP` and `LIMIT` can also stand on their own before another
+clause, without a `WITH` in front of them. A standalone `ORDER BY`, `SKIP` or
+`LIMIT` sorts or trims the rows and keeps every variable in scope, the same as
+`WITH *` followed by them. Available since Memgraph 3.15.
+
+The following query is the [limited path search](#3-limited-path-searches)
+without the `WITH`, and returns the same results:
+
+```cypher
+MATCH (p1 {name: 'John'})--(p2)
+ORDER BY p2.name ASC LIMIT 1
+MATCH (p2)--(p3)
+RETURN p3.name;
+```
+
+Output:
+
+```plaintext copy=false
++------------------+
+| p3.name          |
++------------------+
+| "John"           |
+| "Harry"          |
+| "Germany"        |
+| "United Kingdom" |
++------------------+
+```
+
+Before a write clause, a standalone clause decides which rows are written.
+The following query marks only the first two people by name:
+
+```cypher
+MATCH (p:Person)
+ORDER BY p.name LIMIT 2
+SET p.shortlisted = true
+RETURN p.name, p.shortlisted;
+```
+
+Output:
+
+```plaintext copy=false
++---------------+---------------+
+| p.name        | p.shortlisted |
++---------------+---------------+
+| "Anna"        | true          |
+| "Harry"       | true          |
++---------------+---------------+
+```
+
+Within one standalone clause, the keywords come in the order `ORDER BY`,
+`SKIP`, `LIMIT`, and each one is optional. A keyword out of that order starts
+a new clause, so `LIMIT 2 ORDER BY x` first keeps two rows and then sorts
+them:
+
+```cypher
+UNWIND [3, 1, 4, 2] AS x
+LIMIT 2 ORDER BY x
+RETURN x;
+```
+
+Output:
+
+```plaintext copy=false
++----+
+| x  |
++----+
+| 1  |
+| 3  |
++----+
+```
+
+After a `WITH` that has a `WHERE`, a standalone clause sorts or trims the
+filtered rows. It sees only the variables that the `WITH` projected:
+
+```cypher
+MATCH (p:Person)
+WITH p.name AS name WHERE name <> 'John'
+ORDER BY name DESC LIMIT 1
+RETURN name;
+```
+
+Output:
+
+```plaintext copy=false
++---------+
+| name    |
++---------+
+| "Harry" |
++---------+
+```
+
+Ordering by `p.name` in this query fails with the error `Unbound variable: p.`,
+because the `WITH` didn't keep `p`.
+
+A standalone clause must be followed by another clause. A query that ends with
+one fails, also when the clause before it writes, such as `CREATE`:
+
+```cypher invalid
+MATCH (p:Person)
+ORDER BY p.name;
+```
+
+```plaintext copy=false
+A query cannot end with ORDER BY, SKIP or LIMIT; add a RETURN clause.
+```
+
+The body of an `EXISTS` or `COUNT` [subquery
+expression](/querying/subquery-expressions) is the exception: it can end with
+a standalone clause.
+
+A standalone clause can't follow `RETURN`, which takes its own `ORDER BY`,
+`SKIP` and `LIMIT` once each, in that order. For example,
+`RETURN n LIMIT 10 ORDER BY n.name` fails with the error
+`RETURN takes ORDER BY, SKIP and LIMIT once each, in that order.`
+
+A standalone clause takes no `WHERE`, so a `WHERE` right after one is a syntax
+error. To filter the rows after sorting or trimming them, use `WITH *` with its
+own `WHERE`, such as `WITH * ORDER BY p.name LIMIT 2 WHERE p.name <> 'Anna'`.
+
+A standalone `ORDER BY` can't use aggregation functions such as `count()`, and
+fails with the error `Aggregation functions are only allowed in WITH and
+RETURN.` Aggregate in a `WITH` first, then order by its result.
 
 ## Dataset queries
 
