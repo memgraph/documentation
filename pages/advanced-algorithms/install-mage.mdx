@@ -5,6 +5,7 @@ description: Learn how to install Memgraph and explore the wide range of algorit
 
 import { Steps } from 'nextra/components'
 import { Callout } from 'nextra/components'
+import { Tabs } from 'nextra/components'
 
 # Install MAGE graph algorithm library
 
@@ -26,7 +27,7 @@ You can download a specific version of MAGE
 For example, if you want to download version `3.2`, you should run the following
 command:
 
-```shell
+```bash
 docker run -p 7687:7687 --name memgraph memgraph/memgraph-mage:3.2
 ```
 
@@ -34,16 +35,18 @@ The following tags are available on Docker Hub:
 - `x.y` - production MAGE image
 - `x.y-relwithdebinfo` - contains debugging symbols and `gdb`
 - `x.y-malloc` - Memgraph compiled with `malloc`instead of `jemalloc` (x86_64 only)
-- `x.y-relwithdebinfo-cuda` - Memgraph built with CUDA support* - available since version `3.6.1`.
+- `x.y-relwithdebinfo-cuda` - MAGE with CUDA-enabled PyTorch* (x86_64 only) - available since version `3.6.1`.
+- `x.y-relwithdebinfo-cugraph` - MAGE with the GPU-accelerated [cuGraph modules](/advanced-algorithms/available-algorithms/cugraph)* (x86_64 only) - available since version `3.8.0`.
 
 *To run GPU-accelerated algorithms, you need to launch the container with the `--gpus all` flag.
 This requires the installation of NVIDIA Container Toolkit. See the 
 [NVIDIA Container Toolkit documentation](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html) 
-for more details.
+for more details. For the GPU and driver the host needs, see [cuGraph
+support](/getting-started/install-memgraph/docker#advanced-cugraph-support).
 
 For versions prior to `3.2`, MAGE image tags included both MAGE and Memgraph versions, e.g.
 
-```shell
+```bash
 docker run -p 7687:7687 --name memgraph memgraph/memgraph-mage:3.1.1-memgraph-3.1.1
 ```
 
@@ -157,25 +160,90 @@ sudo tar xzvfm toolchain.tar.gz -C /opt
 {<h3 id="install-rust-and-python-dependencies" className="custom-header">Install Rust and Python dependencies</h3>}
 
 Run the following commands from the root of the repository to install Rust
-and the Python packages the MAGE query modules use at runtime:
+and the Python packages the MAGE query modules use at runtime. They include
+PyTorch Geometric and the Deep Graph Library (DGL) for modules such as
+[`link_prediction`](/advanced-algorithms/available-algorithms/gnn_link_prediction)
+and [`node_classification`](/advanced-algorithms/available-algorithms/gnn_node_classification).
+The last command installs prebuilt PyTorch Geometric and DGL wheels that match
+the PyTorch version in the requirements files.
 
-```shell
+Memgraph loads the modules with the system's Python 3.12, so the packages go
+there. The `PIP_BREAK_SYSTEM_PACKAGES=1` environment variable lets `pip`
+install into it on Ubuntu 24.04.
+
+Pick the tab for your machine. The x86_64 with CUDA tab installs CUDA-enabled
+PyTorch and the PyTorch Geometric and DGL wheels built for it, which exist for
+x86_64 only.
+
+<Tabs items={['x86_64', 'ARM64', 'x86_64 with CUDA']}>
+
+<Tabs.Tab>
+
+```bash
 source environment/util.sh
 install_rust 1.89
-python3 -m pip install -r src/mage/python/requirements.txt 
+export PIP_BREAK_SYSTEM_PACKAGES=1
+python3 -m pip install -r src/mage/python/requirements.txt
 python3 -m pip install -r src/auth/reference_modules/requirements.txt
-python3 -m pip install torch-sparse torch-cluster torch-spline-conv torch-geometric torch-scatter -f https://data.pyg.org/whl/torch-2.8.0+cpu.html
-python3 -m pip install dgl -f https://data.dgl.ai/wheels/torch-2.8/repo.html
+WHEELS=https://s3.eu-west-1.amazonaws.com/deps.memgraph.io/wheels/2026-11-17/amd64
+PLAT=manylinux_2_34_x86_64
+python3 -m pip install \
+  $WHEELS/torch_scatter-2.1.2-cp312-cp312-$PLAT.whl \
+  $WHEELS/torch_sparse-0.6.18-cp312-cp312-$PLAT.whl \
+  $WHEELS/torch_cluster-1.6.3-cp312-cp312-$PLAT.whl \
+  $WHEELS/torch_spline_conv-1.2.2-cp312-cp312-$PLAT.whl \
+  $WHEELS/pyg_lib-0.10.0-cp311-abi3-$PLAT.whl \
+  $WHEELS/torch_geometric-2.9.0-py3-none-any.whl \
+  $WHEELS/dgl-2.5-cp312-cp312-$PLAT.whl
 ```
 
-<Callout type="info">
+</Tabs.Tab>
 
-To install the dependencies for GPU-accelerated algorithms, you need to use the GPU-specific requirements file:
+<Tabs.Tab>
 
-```shell
+```bash
+source environment/util.sh
+install_rust 1.89
+export PIP_BREAK_SYSTEM_PACKAGES=1
+python3 -m pip install -r src/mage/python/requirements.txt
+python3 -m pip install -r src/auth/reference_modules/requirements.txt
+WHEELS=https://s3.eu-west-1.amazonaws.com/deps.memgraph.io/wheels/2026-11-17/arm64
+PLAT=manylinux_2_34_aarch64
+python3 -m pip install \
+  $WHEELS/torch_scatter-2.1.2-cp312-cp312-$PLAT.whl \
+  $WHEELS/torch_sparse-0.6.18-cp312-cp312-$PLAT.whl \
+  $WHEELS/torch_cluster-1.6.3-cp312-cp312-$PLAT.whl \
+  $WHEELS/torch_spline_conv-1.2.2-cp312-cp312-$PLAT.whl \
+  $WHEELS/pyg_lib-0.10.0-cp311-abi3-$PLAT.whl \
+  $WHEELS/torch_geometric-2.9.0-py3-none-any.whl \
+  $WHEELS/dgl-2.5-cp312-cp312-$PLAT.whl
+```
+
+</Tabs.Tab>
+
+<Tabs.Tab>
+
+```bash
+source environment/util.sh
+install_rust 1.89
+export PIP_BREAK_SYSTEM_PACKAGES=1
 python3 -m pip install -r src/mage/python/requirements-gpu.txt
+python3 -m pip install -r src/auth/reference_modules/requirements.txt
+WHEELS=https://s3.eu-west-1.amazonaws.com/deps.memgraph.io/wheels/2026-11-17/cuda-13.2/amd64
+PLAT=manylinux_2_34_x86_64
+python3 -m pip install \
+  $WHEELS/torch_scatter-2.1.2-cp312-cp312-$PLAT.whl \
+  $WHEELS/torch_sparse-0.6.18-cp312-cp312-$PLAT.whl \
+  $WHEELS/torch_cluster-1.6.3-cp312-cp312-$PLAT.whl \
+  $WHEELS/torch_spline_conv-1.2.2-cp312-cp312-$PLAT.whl \
+  $WHEELS/pyg_lib-0.10.0-cp311-abi3-$PLAT.whl \
+  $WHEELS/torch_geometric-2.9.0-py3-none-any.whl \
+  $WHEELS/dgl-2.5-cp312-cp312-$PLAT.whl
 ```
-</Callout>
+
+</Tabs.Tab>
+
+</Tabs>
 
 {<h3 id="build-and-install-mage" className="custom-header">Build and install MAGE</h3>}
 
