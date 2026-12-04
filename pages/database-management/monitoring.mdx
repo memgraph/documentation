@@ -511,6 +511,65 @@ LAG`](/database-management/clustering/high-availability/ha-commands-reference#sh
 does on coordinators. The `behind` field of `SHOW REPLICAS` compares timestamps
 instead.
 
+#### Replication metrics
+
+The MAIN reports replication failures for each SYNC and STRICT_SYNC REPLICA
+(see [replication
+modes](/database-management/clustering/replication/how-replication-works#replication-modes)).
+
+ | Name | Type | Description |
+ | ---- | ---- | ----------- |
+ | memgraph\_replication\_failures\_total | Counter | Number of commits a REPLICA didn't confirm. |
+
+The MAIN counts a commit once for each REPLICA that didn't confirm it, with the
+[per-database labels](#per-database-labels) and `mg_instance` (the REPLICA's
+name), `outcome`, and `reason`. The
+`outcome` label shows what happened to the transaction:
+
+- **`committed`:** the transaction is committed on the MAIN, but a REPLICA
+  didn't confirm it. Either a SYNC REPLICA didn't confirm, and the client gets a
+  `SyncReplicationFailure` [notification](/database-management/query-metadata#notifications),
+  or a STRICT_SYNC REPLICA confirmed the first phase of the commit but not the
+  second.
+- **`aborted`:** a STRICT_SYNC REPLICA didn't confirm. The transaction is rolled
+  back on every instance, and the query fails with a `ReplicationException`.
+
+The `reason` label says why the REPLICA didn't confirm:
+
+- **`rpc_error`:** the REPLICA was connected, but sending the commit to it
+  failed, for example because the connection dropped. This is usually the first
+  failed commit after a REPLICA goes down. It also covers a REPLICA that answers
+  the commit with a failure, and a STRICT_SYNC REPLICA that fails the second
+  phase of the commit.
+- **`not_in_sync`:** the MAIN skipped the REPLICA because it isn't ready for new
+  commits: it's recovering, still processing an earlier commit, behind after an
+  earlier failure, or unreachable. Later commits show this until the REPLICA
+  catches up.
+- **`timeout`:** the REPLICA is connected but didn't answer the commit within
+  30 seconds, usually because it's overloaded or stalled.
+- **`diverged`:** the REPLICA has data the MAIN doesn't, because it acted as a
+  MAIN at some point. The MAIN stops replicating to it until you resolve the
+  conflict by hand. This happens only without high availability. With high
+  availability, the coordinator recovers the REPLICA, and later commits show
+  `not_in_sync`.
+
+Every commit of graph data on the MAIN counts: queries, `AFTER COMMIT`
+triggers, periodic commits (`USING PERIODIC COMMIT` and `CALL {} IN
+TRANSACTIONS`), and background commits such as TTL deletions. Commits of auth
+and database management queries, such as `CREATE USER`, `GRANT`, and `CREATE
+DATABASE`, don't count.
+
+A SYNC or STRICT_SYNC REPLICA's series exist at `0` while the MAIN replicates
+the database to it, so its first failure shows as an increase. ASYNC REPLICAs
+have no series, because the MAIN doesn't wait for them to confirm. The series
+go away when the MAIN stops replicating to that REPLICA, for example when the
+REPLICA is unregistered.
+
+`SHOW METRICS INFO` reports the counter as `ReplicationFailuresCommitted` and
+`ReplicationFailuresAborted`. Each sums the REPLICAs the MAIN replicates to, so
+a commit that two REPLICAs didn't confirm counts twice. When a REPLICA's series
+go away, its failures leave the sum, so the value can go down.
+
 #### Schema and storage info metrics
 
  | Name | Type | Description |
