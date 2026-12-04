@@ -6,8 +6,10 @@
  * Outputs:
  *   public/llms.txt          index of every page, ordered by the _meta.ts files
  *   public/<route>.md        cleaned Markdown for each page in pages/
+ *   generated/md-routes.json routes that have a .md version, for middleware.ts
  *
- * Runs from package.json postbuild, alongside next-sitemap.
+ * Runs from package.json prebuild (and predev), before next build, so that
+ * middleware.ts can bundle the route list. It only needs pages/.
  */
 
 import fs from 'node:fs'
@@ -17,6 +19,7 @@ import { fileURLToPath } from 'node:url'
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const PAGES = path.join(ROOT, 'pages')
 const PUBLIC = path.join(ROOT, 'public')
+const GENERATED = path.join(ROOT, 'generated')
 
 const SITE = 'https://memgraph.com/docs'
 
@@ -364,6 +367,8 @@ function buildTree(dir, routePrefix) {
 // --------------------------------------------------------------- .md emission
 
 let written = 0
+// Web routes with a .md version, e.g. "/" and "/querying/vector-search".
+const mdRoutes = []
 
 function emitMarkdown(nodes) {
   for (const node of nodes) {
@@ -373,6 +378,7 @@ function emitMarkdown(nodes) {
       fs.mkdirSync(path.dirname(target), { recursive: true })
       fs.writeFileSync(target, mdxToMarkdown(raw, { title: node.title }))
       written++
+      mdRoutes.push(node.route === '/index' ? '/' : node.route)
     }
     emitMarkdown(node.children)
   }
@@ -540,6 +546,15 @@ function build() {
   console.log(`[llms.txt] public/llms.txt - ${linkCount} links`)
   console.log(`[llms.txt] wrote ${indexes} section indexes into public/`)
   console.log(`[llms.txt] wrote ${written} Markdown pages into public/`)
+
+  // middleware.ts serves the .md version to agents that ask for Markdown, but
+  // only for routes that have one (hidden pages don't).
+  fs.mkdirSync(GENERATED, { recursive: true })
+  fs.writeFileSync(
+    path.join(GENERATED, 'md-routes.json'),
+    `${JSON.stringify(mdRoutes.sort(), null, 1)}\n`
+  )
+  console.log(`[llms.txt] wrote ${mdRoutes.length} routes into generated/md-routes.json`)
 }
 
 let indexes = 0
