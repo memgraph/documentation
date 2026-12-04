@@ -249,6 +249,91 @@ Result:
 +-------------+-------------+
 ```
 
+To find the nodes or edges that have a property, whatever its value, query
+`data.<property>:*`, such as `data.version:*`. Before Memgraph 3.15, this query
+raised an error.
+
+A term that starts and ends with `/`, such as `data.path:/usr/`, is a regular
+expression in this syntax. `text_search.search`, `text_search.search_all`,
+`text_search.aggregate` and their `_edges` variants reject it with an error that
+ends with `Regex queries are not allowed.` Before Memgraph 3.15, such a term was
+searched as ordinary text.
+
+To search for the term as text, put it in double quotes (`data.path:"/usr/"`), or
+escape its first slash with a backslash, written `\\` inside a Cypher string
+(`'data.path:\\/usr/'`). Either form matches the tokens of the term, so
+`data.path:"/usr/"` also matches `/usr/local/bin`. To search with a regular
+expression, use [`text_search.regex_search`](#regex-search).
+
+### Phrase prefix and slop
+
+`text_search.search`, `text_search.search_all` and their `_edges` variants
+support two phrase modifiers of the
+[Tantivy query syntax](https://docs.rs/tantivy/latest/tantivy/query/struct.QueryParser.html):
+
+- **Phrase prefix** (`"…"*`) matches the terms of the phrase in order and next to
+  each other, with the last term matched as a prefix. `data.title:"big bad wo"*`
+  matches `big bad wolf` and `big bad world`, but not `big brave wolf`.
+- **Slop** (`"…"~N`) lets the terms be up to `N` positions away from where the exact
+  phrase puts them. `data.title:"big wolf"~1` matches `big bad wolf` and
+  `big brave wolf`, which the exact phrase `data.title:"big wolf"` doesn't match.
+
+Before Memgraph 3.15, `text_search.search` and `text_search.search_edges` ignored
+both modifiers on a named property and searched for the exact phrase.
+
+{<h4 className="custom-header">Example</h4>}
+
+```cypher
+CREATE TEXT INDEX storyTitles ON :Story;
+CREATE (:Story {title: 'big bad wolf'});
+CREATE (:Story {title: 'big bad world'});
+CREATE (:Story {title: 'big brave wolf'});
+
+// ordered, adjacent phrase with a prefix on the last term
+CALL text_search.search('storyTitles', 'data.title:"big bad wo"*')
+YIELD node
+RETURN node.title AS title
+ORDER BY title;
+```
+
+Result:
+```plaintext copy=false
++-----------------+
+| title           |
++-----------------+
+| "big bad wolf"  |
+| "big bad world" |
++-----------------+
+```
+
+```cypher
+// 'big' and 'wolf' with up to one other term between them
+CALL text_search.search('storyTitles', 'data.title:"big wolf"~1')
+YIELD node
+RETURN node.title AS title
+ORDER BY title;
+```
+
+Result:
+```plaintext copy=false
++------------------+
+| title            |
++------------------+
+| "big bad wolf"   |
+| "big brave wolf" |
++------------------+
+```
+
+A phrase prefix needs at least two terms. A single-term phrase prefix, such as
+`data.title:"wo"*`, fails with an error that ends with
+`does not produce at least two terms using the tokenizer '"default"'`. Before
+Memgraph 3.15, a single-term phrase prefix on a named property matched the whole
+term only.
+
+To match a single term as a prefix, use
+[`text_search.fuzzy_phrase_search`](#fuzzy-phrase-search) (`data.title:wo`). To
+match the whole term, leave out the quotes and `*` (`data.title:wolf`).
+
 ### Fuzzy search
 
 Fuzzy matching lets a search tolerate typos and partial terms. Using the
@@ -615,6 +700,15 @@ Result:
 | "{\"count\":{\"value\":2.0}}" |
 +-------------------------------+
 ```
+
+The `cardinality` aggregation, which counts distinct values, returns an estimate.
+Above about 200 distinct values, the estimate can differ from the exact count by a
+few percent. Before Memgraph 3.15, the estimate was closer to the exact count.
+
+For an exact count, return the matches from `text_search.search` and count them in
+Cypher, such as `RETURN count(DISTINCT node.version)`. Set the `limit` key of the
+[search configuration](#search-configuration) above the number of matches, because
+the search returns at most 1,000 results by default.
 
 ## Access control <sup style={{ fontSize: '0.6em', color: '#888' }}>Enterprise</sup>
 
