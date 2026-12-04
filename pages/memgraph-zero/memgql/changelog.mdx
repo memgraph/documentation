@@ -26,58 +26,61 @@ description: MemGQL release notes
   `--import-schema` (or `IMPORT_SCHEMA=1`) to apply the file's graphs to the
   store. Only one process may own a store, so a second server started on the
   same schema file is refused with `store_locked`; give it its own
-  `--model-store=<DIR>`.
+  `--ontology-store=<DIR>`.
 - `MEDIUM` **`DROP CONNECTOR` is refused while a graph uses it.** The error,
   `connector_in_use`, names each graph and its bindings on the connector. Drop
   or change those graphs first.
 
 ### 🍃 New features & Improvements
 
-- **Ontologies: a graph can follow a model.** A graph's `"model"` names a
-  [hygm](https://github.com/memgraph/ai-toolkit) model, as a file (YAML or
-  JSON, with its imports) or inline, and is checked when the graph loads. The
-  model supplies what the bindings no longer repeat: a type's
-  ancestors become further labels (`MATCH (p:Publication)` finds every
-  `Book`), property types come from the model, and a type bound in several
-  connectors is one entity joined on the model's key, with each property read
-  from the connector that holds it. A type or property the model declares but
-  no connector binds reads as no rows or `null` instead of a backend error.
-- **Stored, versioned models.** `CREATE MODEL <name> [FROM FILE '<path>']`,
-  `DROP MODEL`, `ALTER MODEL <name> SET MASTER STORED | FILE '<path>'` and
-  `SHOW MODELS`. Graphs share a stored model with `"model": {"stored":
-  "<name>"}` and follow its current version. Models live in the model store
-  (`--model-store=<DIR>` or `MODEL_STORE`), and every stored model is
-  validated again at startup.
-- **Change a model with a changeset.** `APPLY CHANGESET '<json>' [DRY RUN]`
-  applies a list of model changes (in hygm's operation format) to the version
-  they were written for. The
-  result must validate and every graph on the model must still load against
+- **Ontologies: a graph can follow an ontology.** A graph's `"ontology"`
+  names an ontology written as a [hygm](https://github.com/memgraph/ai-toolkit)
+  model, as a file (YAML or JSON, with its imports) or inline, and is checked
+  when the graph loads. The ontology supplies what the bindings no longer
+  repeat: a type's ancestors become further labels (`MATCH (p:Publication)`
+  finds every `Book`), property types come from the ontology, and a type bound
+  in several connectors is one entity joined on the ontology's key, with each
+  property read from the connector that holds it. A type or property the
+  ontology declares but no connector binds reads as no rows or `null` instead
+  of a backend error.
+- **Stored, versioned ontologies.** `CREATE ONTOLOGY <name> [FROM FILE
+  '<path>']`, `DROP ONTOLOGY`, `ALTER ONTOLOGY <name> SET MASTER STORED | FILE
+  '<path>'` and `SHOW ONTOLOGIES`. Graphs share a stored ontology with
+  `"ontology": {"stored": "<name>"}` and follow its current version. Stored
+  ontologies live in the ontology store (`--ontology-store=<DIR>` or
+  `ONTOLOGY_STORE`), and each one is validated again at startup.
+- **Change an ontology with a changeset.** `APPLY CHANGESET '<json>' [DRY
+  RUN]` applies a list of ontology changes (in hygm's operation format) to the
+  version they were written for. The
+  result must validate and every graph on the ontology must still load against
   it; only then is it stored as the next version, classed `additive`,
   `restructuring`, `renaming` or `removing`, and every graph moves to it at
   once. A changeset written against an older version fails with `stale_base`,
   and one that breaks a graph's binding with `changeset_refused`, naming each
   graph. `DRY RUN` runs every check and stores nothing. Common changes have
   their own statements:
-  `ALTER MODEL m ALTER NODE|RELATION TYPE T SET DESCRIPTION '…'`,
-  `ALTER MODEL m ALTER NODE|RELATION TYPE T ADD PROPERTY p type [REQUIRED]` and
-  `ALTER MODEL m ADD NODE TYPE T [UNDER P] [(p type, …)] [KEY (p)]`, each with
+  `ALTER ONTOLOGY o ALTER NODE|RELATION TYPE T SET DESCRIPTION '…'`,
+  `ALTER ONTOLOGY o ALTER NODE|RELATION TYPE T ADD PROPERTY p type [REQUIRED]`
+  and `ALTER ONTOLOGY o ADD NODE TYPE T [UNDER P] [(p type, …)] [KEY (p)]`, each with
   an optional `REASON '…'`.
-- **A model's history.** `SHOW MODEL HISTORY <model>` lists every version with
-  its author, reason, class and time. `SHOW MODEL <model> [VERSION <n>]` reads
-  any version, `SHOW CHANGESET <model> VERSION <n>` the operations that made
-  it, and `DIFF MODEL <model> FROM <n> TO <m>` the operations between two
-  versions. `ROLLBACK MODEL <model> TO <n> [REASON '…']` stores a new version
+- **An ontology's history.** `SHOW ONTOLOGY HISTORY <ontology>` lists every
+  version with its author, reason, class and time. `SHOW ONTOLOGY <ontology>
+  [VERSION <n>]` reads any version, `SHOW CHANGESET <ontology> VERSION <n>` the
+  operations that made it, and `DIFF ONTOLOGY <ontology> FROM <n> TO <m>` the
+  operations between two versions. `ROLLBACK ONTOLOGY <ontology> TO <n>
+  [REASON '…']` stores a new version
   equal to version n, after the same checks as a changeset; versions are never
   edited or deleted.
-- **`SHOW SCHEMA` and `SHOW MODEL` read the model.** `SHOW SCHEMA` adds
+- **`SHOW SCHEMA` and `SHOW ONTOLOGY` read the ontology.** `SHOW SCHEMA` adds
   columns after the existing ones, so clients that read by position are
   unaffected: each type's description, parents, key and property
-  descriptions, and a `status` per type: `bound`, `unbound` (in the model, but no connector holds it) or
+  descriptions, and a `status` per type: `bound`, `unbound` (in the ontology, but no connector holds it) or
   `broken`. `SHOW SCHEMA … AS GRAPH` adds the descriptive fields and `IS_A`
-  edges between a type and its parents. `SHOW MODEL [FOR <graph>]` returns a
-  graph's resolved model. A graph without a model is described by its implied
-  ontology, stored as version 1 of a model named after the graph.
-- **`FIND TYPE '<words>' [FOR <graph>]`** searches each graph's model for node
+  edges between a type and its parents. `SHOW ONTOLOGY [FOR <graph>]` returns
+  a graph's ontology, `attached` or `implied`, as a resolved hygm model. A
+  graph without an attached ontology is described by its implied ontology,
+  stored as version 1 of an ontology named after the graph.
+- **`FIND TYPE '<words>' [FOR <graph>]`** searches each graph's ontology for node
   types, relationship types and properties by label, property name, synonym,
   display name and description, best match first, and says what matched:
   `FIND TYPE 'author'` finds a `Writer` whose synonyms include it.
@@ -86,9 +89,10 @@ description: MemGQL release notes
   binding whose table or column is gone shows `status` `broken` in `SHOW
   SCHEMA`, and a query that names it fails with `binding_broken`, saying what
   is gone, instead of with the source's own error.
-- **MCP server: ontology tools.** `get_model`, `model_history`, `find_type`,
-  `diff_models` and `propose_change` (a dry run of `APPLY CHANGESET` unless
-  told otherwise) let an agent read a graph's model and propose changes to it.
+- **MCP server: ontology tools.** `get_ontology`, `ontology_history`,
+  `find_type`, `diff_ontologies` and `propose_change` (a dry run of `APPLY
+  CHANGESET` unless told otherwise) let an agent read a graph's ontology and
+  propose changes to it.
 
 - **A query as a vertex or edge source.** `mappedQuerySource` maps a label or
   relationship type to a read-only `SELECT` on a SQL connector instead of a
