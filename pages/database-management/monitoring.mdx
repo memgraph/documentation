@@ -256,6 +256,26 @@ JSON endpoint and `SHOW METRICS INFO` use different names — see
 [JSON monitoring](#json-monitoring-deprecated) for details.
 </Callout>
 
+#### Histogram buckets
+
+A histogram counts each measured value in the first bucket whose upper bound
+is at least that value. Latency histograms (names ending in `_seconds`) use
+these upper bounds:
+
+- 10, 50, 100 and 500 microseconds
+- 1, 5, 10, 50, 100 and 500 milliseconds
+- 1, 5, 10 and 30 seconds
+- 1, 2, 5, 10, 30 and 60 minutes
+
+A value over an hour goes in the `+Inf` bucket, and a percentile that falls
+there is reported as one hour in `SHOW METRICS INFO` and the JSON endpoint.
+Before Memgraph 3.15, the highest bound was 60 seconds.
+
+Throughput histograms (names ending in `_bytes_per_second`) use upper bounds
+from 1,000 to 1,000,000,000 bytes per second, one for each power of 10.
+
+The bounds are fixed; no flag changes them.
+
 #### General metrics
 
  | Name | Type | Description |
@@ -265,6 +285,46 @@ JSON endpoint and `SHOW METRICS INFO` use different names — see
  | memgraph\_disk\_usage\_bytes | Gauge | Disk space used by the database's [data directory](/fundamentals/data-durability) (in bytes). |
  | memgraph\_memory\_res\_bytes | Gauge | RAM used by the Memgraph process as reported by the OS (in bytes). Reflects the resident set size, not the value used for [license enforcement](/database-management/enabling-memgraph-enterprise#upgrading-or-downgrading-the-license). |
  | memgraph\_peak\_memory\_res\_bytes | Gauge | Peak RAM used by the Memgraph process (in bytes). |
+ | memgraph\_build\_info | Gauge | Always `1`; its labels describe the running build. |
+ | memgraph\_memory\_limit\_bytes | Gauge | Limit on the total memory Memgraph tracks (in bytes). |
+ | memgraph\_memory\_tracked\_bytes | Gauge | Memory tracked against that limit (in bytes). |
+ | memgraph\_license\_expiry\_timestamp\_seconds | Gauge | Unix time when the license expires. |
+ | memgraph\_workers | Gauge | Number of worker threads that run client queries. |
+ | memgraph\_workers\_busy | Gauge | Number of worker threads running a query. |
+ | memgraph\_worker\_queue\_length | Gauge | Number of tasks waiting for a worker thread. |
+ | process\_start\_time\_seconds | Gauge | Unix time when the Memgraph process started. |
+
+The build, memory limit, and license metrics are global, and `SHOW METRICS
+INFO` doesn't include them; the queries named below show the same information.
+`memgraph_build_info` has the labels `version` and `build_type`. The `version`
+label shows the same value as [`SHOW
+VERSION`](/database-management/server-stats#instance-version), and `build_type`
+the same as [`SHOW BUILD INFO`](/database-management/server-stats#build-information).
+
+The memory limit is the lower of the
+[`--memory-limit`](/database-management/configuration#other) flag and the
+license's memory limit. An [`ai_platform`
+license](/database-management/enabling-memgraph-enterprise#license-types) limits
+graph and query memory instead, so it doesn't change this value. [`SHOW STORAGE
+INFO`](/database-management/server-stats#storage-information) shows the tracked
+memory as `memory_tracked`, and the two limits separately as `memory_limit` and
+`license_memory_limit`.
+
+If the license never expires, its expiry time is `+Inf`. Without a valid
+license, the expiry metric is absent. [`SHOW LICENSE
+INFO`](/database-management/server-stats#license-information) shows the expiry
+date as `valid_until`.
+
+The worker metrics and `process_start_time_seconds` are global. The number of
+workers is set by the [`--bolt-num-workers`](/database-management/configuration#bolt) flag. A worker
+whose query waits on a lock counts as busy, and the queue includes the subtasks
+of [parallel queries](/querying/parallel-execution). `SHOW METRICS INFO` reports
+the four metrics as `Workers`, `WorkersBusy`, `WorkerQueueLength`, and
+`ProcessStartTime`.
+
+The worker metrics need the default scheduler. With
+[`--scheduler=asio`](/querying/parallel-execution#scheduler), the three worker
+gauges are absent, and `SHOW METRICS INFO` reports only `ProcessStartTime`.
 
 #### Index metrics
 
@@ -302,6 +362,12 @@ JSON endpoint and `SHOW METRICS INFO` use different names — see
  | memgraph\_unreleased\_delta\_objects | Gauge | Number of unreleased delta objects. |
  | memgraph\_gc\_latency\_seconds | Histogram | GC total cleanup time. |
  | memgraph\_gc\_skiplist\_cleanup\_latency\_seconds | Histogram | GC time spent cleaning skiplists in indexes. |
+ | memgraph\_gc\_running\_seconds | Gauge | Time the running GC has taken so far. |
+
+`memgraph_gc_running_seconds` is `0` when no garbage collection is running, and
+always `0` in `ON_DISK_TRANSACTIONAL` mode. `SHOW METRICS INFO` doesn't include
+it; [`SHOW TRANSACTIONS`](/fundamentals/transactions#garbage-collection-rows)
+shows a running collection, with its time so far in `elapsed_ms`.
 
 #### Operator metrics
 
@@ -380,6 +446,70 @@ used.
  | memgraph\_read\_queries\_total | Counter | Number of read-only queries executed. |
  | memgraph\_write\_queries\_total | Counter | Number of write-only queries executed. |
  | memgraph\_read\_write\_queries\_total | Counter | Number of read-write queries executed. |
+ | memgraph\_query\_duration\_seconds | Histogram | Server time per query, by `outcome`. |
+
+`memgraph_query_execution_latency_seconds` times only the execution of the query
+plan, and only for queries that succeed. `memgraph_query_duration_seconds` times
+each query from parsing to its last result or commit, including planning, lock
+waits, and the commit. The `outcome` label is `success`, `failure`, or
+`aborted`.
+
+The duration leaves out the time the client takes between pulls. In an
+[explicit transaction](/fundamentals/transactions#explicit-transactions), each
+statement, including `COMMIT`, is timed on its own. `SHOW METRICS INFO` reports
+the histogram in microseconds, as `QueryDurationSuccess_us_50p`,
+`QueryDurationSuccess_us_90p`, and `QueryDurationSuccess_us_99p`, and the same
+rows for `QueryDurationFailure` and `QueryDurationAborted`.
+
+#### Replication metrics
+
+Data instances report replication metrics, with or without [high
+availability](/database-management/clustering/high-availability). On a
+coordinator, `memgraph_replication_role`, `memgraph_accepts_writes`, and
+`memgraph_registered_replicas` are always `0`. `SHOW METRICS INFO` doesn't
+include these metrics; `SHOW REPLICATION ROLE`, `SHOW REPLICAS`, and `SHOW
+REPLICATION LAG` show the same information.
+
+ | Name | Type | Description |
+ | ---- | ---- | ----------- |
+ | memgraph\_replication\_role | Gauge | `1` for the instance's current replication role, `0` for the other role. |
+ | memgraph\_accepts\_writes | Gauge | `1` if replication lets the instance accept writes, `0` otherwise. |
+ | memgraph\_registered\_replicas | Gauge | Number of REPLICAs registered on the MAIN. |
+ | memgraph\_replica\_state | Gauge | `1` for the REPLICA's current state, `0` for the other states. |
+ | memgraph\_replica\_transactions\_behind | Gauge | Number of committed transactions the REPLICA is behind the MAIN. |
+
+The `role` label of `memgraph_replication_role` is `main` or `replica`, as
+[`SHOW REPLICATION ROLE`](/database-management/clustering/replication/replication-commands-reference#show-replication-role)
+shows it, and `memgraph_accepts_writes` matches its `writeable` column. An
+instance accepts writes if it's a MAIN and, in a high availability cluster, the
+coordinators have enabled writes on it. The gauge doesn't reflect license or
+storage limits.
+
+The MAIN reports `memgraph_replica_state` and
+`memgraph_replica_transactions_behind` once for each REPLICA and database, with
+the labels `mg_instance` (the REPLICA's name), `database`, and `mode` (`sync`,
+`async`, or `strict_sync`). The `state` label uses the [REPLICA
+states](/database-management/clustering/replication/how-replication-works#replica-states)
+as `SHOW REPLICAS` shows them: `ready`, `replicating`, `recovery`, `invalid`, or
+`diverged`.
+
+A healthy ASYNC REPLICA is often `invalid` under constant writes, so use the
+`mode` label to tell it apart from a SYNC REPLICA that fell behind.
+
+A REPLICA that the MAIN never reached, for example because `REGISTER REPLICA`
+couldn't connect to it, is still registered and counted in
+`memgraph_registered_replicas`, but it has no `memgraph_replica_state` or
+`memgraph_replica_transactions_behind` series. To catch it, compare
+`memgraph_registered_replicas` with the number of REPLICAs you expect.
+
+A scrape doesn't wait for replication. When the replication state is busy,
+these gauges keep their values from the previous scrape. When only a REPLICA's
+state is busy, its `memgraph_replica_state` gauges keep theirs.
+
+`memgraph_replica_transactions_behind` counts transactions, as [`SHOW REPLICATION
+LAG`](/database-management/clustering/high-availability/ha-commands-reference#show-replication-lag)
+does on coordinators. The `behind` field of `SHOW REPLICAS` compares timestamps
+instead.
 
 #### Schema and storage info metrics
 
@@ -407,6 +537,27 @@ Session metrics are global; they are not scoped to any individual database.
  | ---- | ---- | ----------- |
  | memgraph\_snapshot\_creation\_latency\_seconds | Histogram | Snapshot creation latency. |
  | memgraph\_snapshot\_recovery\_latency\_seconds | Histogram | Snapshot recovery latency. |
+ | memgraph\_snapshot\_running\_seconds | Gauge | Time the running snapshot has taken so far. |
+ | memgraph\_last\_snapshot\_timestamp\_seconds | Gauge | Unix time of the last snapshot. |
+ | memgraph\_snapshot\_failures\_total | Counter | Number of snapshots that failed, by `reason`. |
+
+The running time is `0` when no snapshot is running, and always `0` in
+`ON_DISK_TRANSACTIONAL` mode. `SHOW METRICS INFO` doesn't include it; [`SHOW
+TRANSACTIONS`](/fundamentals/transactions#snapshot-progress-rows) shows a running
+snapshot, with its time so far in `elapsed_ms`.
+
+The last snapshot time also advances when a [periodic
+snapshot](/fundamentals/data-durability#periodic-snapshots) finds nothing new to
+write, so it can be later than the newest file that `SHOW SNAPSHOTS` lists. It
+is `0` until the first snapshot or periodic check after Memgraph starts.
+`SHOW METRICS INFO` doesn't include it; `SHOW SNAPSHOTS` lists the snapshot
+files with their physical timestamps.
+
+The failure `reason` is `no_space` when the disk is full, or `write_error` for
+any other failure. A snapshot that Memgraph cancels on purpose isn't a failure,
+although in rare cases one counts as `write_error`.
+`SHOW METRICS INFO` reports the failures as `SnapshotFailuresNoSpace` and
+`SnapshotFailuresWriteError`.
 
 #### Stream metrics
 
@@ -428,6 +579,35 @@ Session metrics are global; they are not scoped to any individual database.
  | memgraph\_successful\_queries\_total | Counter | Number of successful queries. |
  | memgraph\_transient\_errors\_total | Counter | Number of transient errors (errors which can be retried). |
  | memgraph\_write\_write\_conflicts\_total | Counter | Number of write-write conflicts (two transactions modifying the same node simultaneously). |
+ | memgraph\_aborted\_queries\_total | Counter | Number of aborted queries, by `reason`. |
+ | memgraph\_longest\_transaction\_seconds | Gauge | Age of the oldest open transaction. |
+
+The `reason` label of `memgraph_aborted_queries_total` is one of:
+
+- **`memory_limit`:** the query hit a [memory limit](/fundamentals/storage-memory-usage#control-memory-usage).
+- **`timeout`:** the query ran past its time limit: the
+  [`--query-execution-timeout-sec`](/database-management/configuration#query)
+  flag, or the transaction timeout the client sets, whichever is lower.
+- **`terminated`:** [`TERMINATE TRANSACTIONS`](/fundamentals/transactions#terminate-transactions)
+  stopped the query, or [`TERMINATE SESSIONS`](/fundamentals/transactions#terminate-sessions)
+  closed its session during a transaction.
+- **`shutdown`:** Memgraph stopped the query while shutting down.
+
+A query whose procedure stops for a timeout, termination, or shutdown counts
+under that reason, and the client gets the same error as for any other aborted
+query. A memory limit hit inside a procedure counts as a failure, not as an
+abort.
+
+An aborted query also counts as a failed prepare or a failed pull. `SHOW METRICS
+INFO` reports the four reasons as `AbortedQueriesMemoryLimit`,
+`AbortedQueriesTimeout`, `AbortedQueriesTerminated`, and
+`AbortedQueriesShutdown`.
+
+`memgraph_longest_transaction_seconds` is `0` when no transaction is open on the
+database. Snapshots and garbage collection don't count. `SHOW METRICS INFO`
+doesn't include it; [`SHOW
+TRANSACTIONS`](/fundamentals/transactions#show-transactions) shows the age of
+each open transaction in `elapsed_ms`.
 
 #### Trigger metrics
 
@@ -568,7 +748,8 @@ to set up scraping.
 
 Per-database metrics carry `database` and `uuid` labels identifying which
 database they belong to. Global metrics (such as sessions, HA) have no database
-label.
+label, except `memgraph_replica_state` and
+`memgraph_replica_transactions_behind`, which carry `database` without `uuid`.
 
 ```
 # TYPE memgraph_vertex_count gauge
@@ -739,16 +920,16 @@ dashboard queries or alerting rules that reference the old names.
 
 <Callout type="warning">
 
-The OpenMetrics endpoint uses different histogram bucket boundaries from the
-JSON endpoint. As a result, computed percentiles (p50, p90, p99) may differ
-slightly from values previously reported by the JSON format for the same
-workload.
+In Memgraph 3.10 and earlier, the JSON endpoint used different histogram
+bucket boundaries from the OpenMetrics endpoint. As a result, percentiles (p50,
+p90, p99) computed from OpenMetrics may differ slightly from values the JSON
+endpoint reported for the same workload in those versions.
 
 </Callout>
 
 JSON reported histograms as three fixed percentile values in **microseconds**
 with `_us_50p`, `_us_90p`, `_us_99p` suffixes. OpenMetrics exposes native
-Prometheus histograms in **seconds** with configurable bucket boundaries. Update
+Prometheus histograms in **seconds** with [fixed bucket boundaries](#histogram-buckets). Update
 any dashboard panels that reference histogram metrics to use Prometheus
 `histogram_quantile()` functions and adjust for the unit change.
 
