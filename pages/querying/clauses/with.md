@@ -239,6 +239,13 @@ The body of an `EXISTS` or `COUNT` [subquery
 expression](/querying/subquery-expressions) is the exception: it can end with
 a standalone clause.
 
+In the body of a `COUNT`, `EXISTS` or `COLLECT` subquery, a standalone clause
+between two `MATCH` clauses returns wrong results: the second `MATCH` doesn't
+see the variables the first one bound, and binds them again over the whole
+graph. Until this is fixed, use `WITH` and name the variables instead, such as
+`COUNT { MATCH (n)-->(m) WITH m LIMIT 5 MATCH (m)-->(x) RETURN x }`. For more
+details, see [issue #5527](https://github.com/memgraph/memgraph/issues/5527).
+
 A standalone clause can't follow `RETURN`, which takes its own `ORDER BY`,
 `SKIP` and `LIMIT` once each, in that order. For example,
 `RETURN n LIMIT 10 ORDER BY n.name` fails with the error
