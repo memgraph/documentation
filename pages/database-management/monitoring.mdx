@@ -461,6 +461,56 @@ the histogram in microseconds, as `QueryDurationSuccess_us_50p`,
 `QueryDurationSuccess_us_90p`, and `QueryDurationSuccess_us_99p`, and the same
 rows for `QueryDurationFailure` and `QueryDurationAborted`.
 
+#### Replication metrics
+
+Data instances report replication metrics, with or without [high
+availability](/database-management/clustering/high-availability). On a
+coordinator, `memgraph_replication_role`, `memgraph_accepts_writes`, and
+`memgraph_registered_replicas` are always `0`. `SHOW METRICS INFO` doesn't
+include these metrics; `SHOW REPLICATION ROLE`, `SHOW REPLICAS`, and `SHOW
+REPLICATION LAG` show the same information.
+
+ | Name | Type | Description |
+ | ---- | ---- | ----------- |
+ | memgraph\_replication\_role | Gauge | `1` for the instance's current replication role, `0` for the other role. |
+ | memgraph\_accepts\_writes | Gauge | `1` if replication lets the instance accept writes, `0` otherwise. |
+ | memgraph\_registered\_replicas | Gauge | Number of REPLICAs registered on the MAIN. |
+ | memgraph\_replica\_state | Gauge | `1` for the REPLICA's current state, `0` for the other states. |
+ | memgraph\_replica\_transactions\_behind | Gauge | Number of committed transactions the REPLICA is behind the MAIN. |
+
+The `role` label of `memgraph_replication_role` is `main` or `replica`, as
+[`SHOW REPLICATION ROLE`](/database-management/clustering/replication/replication-commands-reference#show-replication-role)
+shows it, and `memgraph_accepts_writes` matches its `writeable` column. An
+instance accepts writes if it's a MAIN and, in a high availability cluster, the
+coordinators have enabled writes on it. The gauge doesn't reflect license or
+storage limits.
+
+The MAIN reports `memgraph_replica_state` and
+`memgraph_replica_transactions_behind` once for each REPLICA and database, with
+the labels `mg_instance` (the REPLICA's name), `database`, and `mode` (`sync`,
+`async`, or `strict_sync`). The `state` label uses the [REPLICA
+states](/database-management/clustering/replication/how-replication-works#replica-states)
+as `SHOW REPLICAS` shows them: `ready`, `replicating`, `recovery`, `invalid`, or
+`diverged`.
+
+A healthy ASYNC REPLICA is often `invalid` under constant writes, so use the
+`mode` label to tell it apart from a SYNC REPLICA that fell behind.
+
+A REPLICA that the MAIN never reached, for example because `REGISTER REPLICA`
+couldn't connect to it, is still registered and counted in
+`memgraph_registered_replicas`, but it has no `memgraph_replica_state` or
+`memgraph_replica_transactions_behind` series. To catch it, compare
+`memgraph_registered_replicas` with the number of REPLICAs you expect.
+
+A scrape doesn't wait for replication. When the replication state is busy,
+these gauges keep their values from the previous scrape. When only a REPLICA's
+state is busy, its `memgraph_replica_state` gauges keep theirs.
+
+`memgraph_replica_transactions_behind` counts transactions, as [`SHOW REPLICATION
+LAG`](/database-management/clustering/high-availability/ha-commands-reference#show-replication-lag)
+does on coordinators. The `behind` field of `SHOW REPLICAS` compares timestamps
+instead.
+
 #### Schema and storage info metrics
 
  | Name | Type | Description |
@@ -651,6 +701,37 @@ Throughput metrics are labeled per replica with an `mg_instance` label.
  | memgraph\_replica\_recovery\_fail\_total | Counter | Failed replica recovery processes. |
  | memgraph\_replica\_recovery\_skip\_total | Counter | Skipped replica recovery tasks. |
 
+##### Raft gauges
+
+Coordinators report the Raft gauges; data instances don't. Only the OpenMetrics
+endpoint reports them. The JSON endpoint doesn't, and `SHOW METRICS INFO`
+doesn't run on coordinators.
+
+ | Name | Type | Description |
+ | ---- | ---- | ----------- |
+ | memgraph\_raft\_term | Gauge | Current Raft term of the coordinator. |
+ | memgraph\_raft\_has\_leader | Gauge | `1` if the coordinator knows of a leader, `0` otherwise. |
+ | memgraph\_raft\_follower\_lag\_entries | Gauge | Number of Raft log entries the follower is behind the leader. |
+
+Before a coordinator starts an election, it asks the others whether they would
+vote for it. If a majority would, the coordinator starts the election and its
+term rises, whether or not it wins. A coordinator that can't reach a majority
+keeps the same term. The term keeps its value across restarts, so a term that
+keeps rising shows repeated elections.
+
+Only the leader reports the follower lag, once for each follower, with an
+`mg_instance` label that names the follower as `SHOW INSTANCES` does, such as
+`coordinator_2`. After an election, these series move to the new leader. For
+the time since a coordinator last answered, use
+[`memgraph_instance_last_response_seconds`](#instance-status-gauges).
+
+A new leader reports stale follower lag until each follower accepts its first
+append, so the lag can jump right after an election. Give alerts on
+`memgraph_raft_follower_lag_entries` a `for:` duration, so a jump that clears on
+its own doesn't fire them. A follower that's down during the election shows the
+new leader's whole log length until it comes back, so its lag stays high for as
+long as it's down.
+
 ### OpenMetrics monitoring
 
 Set [`--metrics-format=OpenMetrics`](/database-management/monitoring#metrics-format)
@@ -667,7 +748,8 @@ to set up scraping.
 
 Per-database metrics carry `database` and `uuid` labels identifying which
 database they belong to. Global metrics (such as sessions, HA) have no database
-label.
+label, except `memgraph_replica_state` and
+`memgraph_replica_transactions_behind`, which carry `database` without `uuid`.
 
 ```
 # TYPE memgraph_vertex_count gauge
