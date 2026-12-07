@@ -18,8 +18,8 @@ export default {
   "--": {
     type: "separator",
   },
-  "memgraph-zero": "Memgraph Zero",
   "memgraph-lore": "Memgraph Lore",
+  "memgraph-zero": "Memgraph Zero",
   "---": {
     type: "separator",
   },
