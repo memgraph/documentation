@@ -1,9 +1,9 @@
 ---
 title: Export data
-description: Understand the specifics of data export from Memgraph. Detailed documentation to help you manage and manipulate data efficiently.
+description: Export the whole database or query results from Memgraph to CYPHERL, JSON, CSV or TSV files with Memgraph Lab or MAGE modules.
 ---
 
-#  Export data
+# Export data
 
 Memgraph allows you to export all the data from the database, or results from an executed query.
 
@@ -25,10 +25,10 @@ Query results can be exported to a CSV, TSV and JSON file [using Memgraph Lab](/
 
 To export query results from Memgraph Lab: 
 1. Run a query or select results you want to export.
-2. Click Export results and choose CSV.
+2. Click Export results and choose CSV, TSV or JSON.
 3. Save the file locally.
 
-The **Copy all** command will copy the results into clipboard in one the
+The **Copy all** command will copy the results into clipboard in one of the
 available formats (CSV, TSV and JSON).
 
 Results can also be exported to a CSV file using the [`export_util.csv_query()`

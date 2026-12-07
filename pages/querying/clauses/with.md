@@ -1,6 +1,6 @@
 ---
 title: WITH clause
-description: Enhance your queries with Memgraph's WITH clause. Learn how to create intermediate results and break down complex queries into smaller, easily manageable steps.
+description: Chain query parts with the WITH clause to filter aggregates, sort and limit intermediate results, and match again from them.
 ---
 
 # WITH clause
@@ -17,7 +17,7 @@ The `WITH` is used to chain together parts of a query, piping the results from o
 The following examples are executed with this dataset. You can create this dataset
 locally by executing the queries at the end of the page: [Dataset queries](#dataset-queries).
 
-![Data set](/pages/querying/clauses/data_set.png)
+![Graph of three Country nodes and three Person nodes, John, Harry and Anna, connected by WORKING_IN, LIVING_IN and FRIENDS_WITH relationships](/pages/querying/clauses/data_set.png)
 
 ## 1. Filter on aggregate functions
 
@@ -32,16 +32,16 @@ RETURN person.name;
 
 Output:
 
-```nocopy
+```plaintext copy=false
 +-------------+
 | person.name |
 +-------------+
-| Harry       |
-| Anna        |
+| "Harry"     |
+| "Anna"      |
 +-------------+
 ```
 
-Sorting unique aggregated results can be done with `DISTINCT` operator in aggregation function which can be then filtered:
+To count only unique values, use the `DISTINCT` operator in the aggregation function, and then filter the result:
 
 ```cypher
 MATCH (p:Person {name: 'John'})--(person)-->(m)
@@ -52,12 +52,11 @@ RETURN person.name;
 
 Output:
 
-```nocopy
+```plaintext copy=false
 +-------------+
 | person.name |
 +-------------+
-| Harry       |
-| Anna        |
+| "Anna"      |
 +-------------+
 ```
 
@@ -74,7 +73,7 @@ RETURN collect(n.name);
 
 Output:
 
-```nocopy
+```plaintext copy=false
 +-------------------------------+
 | collect(n.name)               |
 +-------------------------------+
@@ -82,7 +81,7 @@ Output:
 +-------------------------------+
 ```
 
-if you want to `collect()` only unique values:
+If you want to `collect()` only unique values:
 
 ```cypher
 MATCH (n)
@@ -93,7 +92,7 @@ RETURN collect(DISTINCT n.name) as unique_names;
 
 Output:
 
-```nocopy
+```plaintext copy=false
 +-------------------------------+
 | unique_names                  |
 +-------------------------------+
@@ -116,15 +115,15 @@ RETURN p3.name;
 
 Output:
 
-```nocopy
-+----------------+
-| p3.name        |
-+----------------+
-| John           |
-| Harry          |
-| Germany        |
-| United Kingdom |
-+----------------+
+```plaintext copy=false
++------------------+
+| p3.name          |
++------------------+
+| "John"           |
+| "Harry"          |
+| "Germany"        |
+| "United Kingdom" |
++------------------+
 ```
 
 ## 4. Standalone ORDER BY, SKIP and LIMIT
@@ -261,8 +260,8 @@ RETURN.` Aggregate in a `WITH` first, then order by its result.
 
 ## Dataset queries
 
-We encourage you to try out the examples by yourself.
-You can get our dataset locally by executing the following query block.
+Try out the examples by yourself.
+You can get the dataset locally by executing the following query block.
 
 ```cypher
 MATCH (n) DETACH DELETE n;

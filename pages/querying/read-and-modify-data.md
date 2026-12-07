@@ -1,6 +1,6 @@
 ---
 title: Read and modify data
-description: Understand the effective ways of reading and modifying data in Memgraph. The perfect resource for efficient graph computing.
+description: Read data with MATCH, WHERE and RETURN, and change it with CREATE, SET, MERGE, REMOVE and DELETE.
 ---
 
 # Read and modify data
@@ -162,7 +162,7 @@ clause can also be used to:
 - order results with `ORDER BY` sub-clause and
 - perform aggregations (such as `count`).
 
-More details on `RETURN` can be found [here](/querying/clauses/return).
+For more details, see the [`RETURN` clause](/querying/clauses/return).
 
 ### SKIP & LIMIT
 
