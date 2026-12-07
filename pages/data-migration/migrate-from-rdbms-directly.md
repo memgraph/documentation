@@ -28,6 +28,8 @@ databases](https://memgraph.com/blog/the-benefits-of-using-a-graph-database-inst
 If your data is in MySQL or PostgreSQL,
 [Structured2Graph](/ai-ecosystem/knowledge-graph-creation/structured2graph) can
 design the graph model, by rules or with an LLM, and migrate the data.
+On Memgraph 3.13 and later, migrating the data needs a Memgraph Enterprise
+license.
 </Callout>
 
 ## Prerequisites
