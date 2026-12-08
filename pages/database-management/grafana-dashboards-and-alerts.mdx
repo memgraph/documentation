@@ -1,0 +1,364 @@
+---
+title: Grafana dashboards and alerts
+description: Install Memgraph's Grafana dashboards and Prometheus alert rules with the Helm charts, and see what each dashboard and alert shows.
+---
+
+import { Callout } from 'nextra/components'
+
+# Grafana dashboards and alerts <sup style={{ fontSize: '0.6em', color: '#888' }}>Enterprise</sup>
+
+The Memgraph Helm charts ship Grafana dashboards and Prometheus alert rules
+that read the metrics Memgraph serves in OpenMetrics format. The dashboards
+show whether a deployment is up and healthy, and the alert rules tell you when
+it isn't.
+
+This page covers the [requirements](#requirements), the [labels](#labels)
+the dashboards and alerts rely on, how to [install the
+dashboards](#install-the-dashboards) and [the alert
+rules](#install-the-alert-rules), what each [dashboard](#dashboards) and
+[alert](#alerts) shows, and how to use them [without the Helm
+charts](#use-the-dashboards-and-alerts-without-the-helm-charts).
+
+## Requirements
+
+- **Helm chart 1.1.0 or later.** For the HA chart, 1.5.0 or later.
+- **Memgraph 3.15 or later.** Earlier versions don't serve all the metrics,
+  so some panels stay empty and some alerts never fire.
+- **A Memgraph Enterprise license.** The [metrics
+  endpoint](/database-management/monitoring#metrics-tracking-via-http-server-enterprise-edition)
+  needs one.
+- **A direct scrape.** Set `scrapeMemgraphDirectly: true` and enable one of
+  the chart's scrapers: the `ServiceMonitor` that
+  [`kube-prometheus-stack`](https://github.com/prometheus-community/helm-charts/tree/main/charts/kube-prometheus-stack)
+  reads (`prometheus.serviceMonitor.enabled: true`), or `vmagentRemote`, which
+  sends the metrics to a remote Prometheus-compatible backend. The Kubernetes
+  pages for the [standalone
+  chart](/getting-started/install-memgraph/kubernetes#scrape-memgraph-directly-without-mg-exporter)
+  and the [high availability (HA)
+  chart](/database-management/clustering/high-availability/setup-ha-cluster-k8s#scrape-memgraph-directly-without-mg-exporter)
+  show how.
+- **Kubernetes metrics, for some panels and alerts.** CPU use, container
+  restarts, and missing pods come from `kube-state-metrics` and the kubelet's
+  cAdvisor, which `kube-prometheus-stack` scrapes. If you use `vmagentRemote`,
+  set `vmagentRemote.kubernetes.enabled: true` so it sends them too.
+- **For the alert rules, the `PrometheusRule` resource type.** The Prometheus
+  Operator in `kube-prometheus-stack` provides it. The VictoriaMetrics operator
+  also accepts it and converts it to a `VMRule`. Without either operator, the
+  install fails.
+- **For the alert rules, something that evaluates them** against the scraped
+  series: Prometheus, or vmalert in front of VictoriaMetrics. With
+  `vmagentRemote`, the series live on the remote backend, so the rules must
+  run there too.
+
+## Labels
+
+On a direct scrape, the charts set two labels on every Memgraph series. The
+dashboards and alerts filter and group by them:
+
+- `cluster`: the Helm release name, or `prometheus.cluster` if you set it.
+- `instance`: the pod name, such as `memgraph-data-0-0`.
+
+On the standalone chart, `instance` is the release's pod name, such as
+`memgraph-0`. With `vmagentRemote` and `replicaCount` above 1, the Service
+spreads scrapes across the pods, so `instance` stays the Service address.
+
+Chart versions before 1.1.0 (standalone) and 1.5.0 (HA) set `instance` to the
+scraped address. When you upgrade,
+update any alert or recording rule of your own that matches on the address.
+
+If several Memgraph deployments send metrics to one Prometheus, give each its
+own `cluster` value; two releases with the same name in different Kubernetes
+clusters otherwise show up as one. If your Prometheus also sets a `cluster`
+external label, Memgraph's series keep the chart's value.
+
+## Install the dashboards
+
+Set `prometheus.grafanaDashboard.enabled: true` together with
+`scrapeMemgraphDirectly: true`. The chart creates a `ConfigMap` for each
+dashboard, labeled `grafana_dashboard: "1"`, for a Grafana sidecar such as the
+one in `kube-prometheus-stack` to load:
+
+```yaml
+scrapeMemgraphDirectly: true
+
+prometheus:
+  serviceMonitor:
+    enabled: true
+  grafanaDashboard:
+    enabled: true
+    namespace: monitoring   # a namespace the Grafana sidecar watches
+```
+
+Each `ConfigMap` must be in a namespace the sidecar watches. Set
+`prometheus.grafanaDashboard.namespace` to Grafana's namespace, or set
+`grafana.sidecar.dashboards.searchNamespace: ALL` in your
+`kube-prometheus-stack` values. The dashboards pick their data source
+from a drop-down, so they work with Grafana's default Prometheus or any other
+Prometheus-compatible data source, such as VictoriaMetrics.
+
+The table shows which dashboards each chart installs:
+
+| Dashboard | Standalone chart | HA chart |
+| --------- | :--------------: | :------: |
+| [Executive summary](#executive-summary) | ✅ (single-instance version) | ✅ |
+| [HA topology, failover, and coordinators](#ha-topology-failover-and-coordinators) | ❌ | ✅ |
+| [Replication health](#replication-health) | ❌ | ✅ |
+| [Query performance](#query-performance) | ✅ | ✅ |
+| [Memory and storage](#memory-and-storage) | ✅ | ✅ |
+| [Memgraph OpenMetrics](#memgraph-openmetrics) | ✅ | ✅ |
+
+The chart installs the Memgraph OpenMetrics dashboard whenever
+`prometheus.grafanaDashboard.enabled` is `true`, and the others only with
+`scrapeMemgraphDirectly: true` as well. All of them read only a direct scrape.
+
+To install a dashboard without the sidecar, import its JSON file through
+**Dashboards** → **New** → **Import** in Grafana. The files are plain
+dashboard JSON, in the Helm charts repository under
+[`charts/memgraph/dashboards/`](https://github.com/memgraph/helm-charts/tree/main/charts/memgraph/dashboards)
+and
+[`charts/memgraph-high-availability/dashboards/`](https://github.com/memgraph/helm-charts/tree/main/charts/memgraph-high-availability/dashboards).
+
+<Callout type="info">
+If two releases on different chart versions write to the same Grafana, the
+sidecar loads the dashboards they share from each release in turn, so they
+switch between versions. Keep releases that share a Grafana on the same chart
+version.
+</Callout>
+
+## Dashboards
+
+Every dashboard has a `cluster` drop-down that selects the `cluster` label's
+value. Most tiles on the executive summary link to the dashboard with more
+detail.
+
+### Executive summary
+
+The executive summary shows on one screen whether the deployment is healthy,
+in tiles that turn orange or red:
+
+- Instances down
+- Writable MAINs
+- Raft leader
+- REPLICAs behind
+- Last snapshot
+- Restarts in the last hour
+- Uptime
+- Memgraph version
+- License expiry
+- Memory used
+- CPU
+- Queries per second
+- p99 query latency
+- Error ratio
+
+The standalone chart's version leaves out the writable MAINs, Raft leader, and
+REPLICAs behind tiles.
+
+When the license expires, Memgraph stops serving metrics, so the other tiles go
+empty or count the instances as down. The **License** tile keeps showing
+**Expired** for 7 days after that.
+
+### HA topology, failover, and coordinators
+
+This dashboard shows the HA cluster as the coordinators see it: each
+instance's health, the current MAIN, the Raft leader, failovers and elections,
+failover decision time, how far each follower is behind the leader, and the
+Memgraph version on each instance.
+
+### Replication health
+
+This dashboard shows each REPLICA's state per database, how many transactions
+it's behind the MAIN, replication failures, how long commits wait for
+REPLICAs, and REPLICA recoveries with their transfer time.
+
+### Query performance
+
+This dashboard shows load and latency per instance and database: queries and
+transactions per second, active and longest transactions, client connections,
+latency percentiles, where query time goes, the query mix, worker threads,
+error ratio, failed and aborted queries, write conflicts, and full scans
+compared with index scans.
+
+### Memory and storage
+
+This dashboard shows resident memory, tracked memory against the memory limit,
+memory per database, disk use, node and relationship counts, unreleased
+[deltas](/fundamentals/storage-memory-usage#in-memory-transactional-storage-mode-default),
+garbage collection and snapshot durations, snapshot failures, and how
+long the last snapshot took to load at startup.
+
+### Memgraph OpenMetrics
+
+This dashboard has a panel for every metric Memgraph serves, grouped by area,
+for when you need a metric the other dashboards don't show. It works on
+Prometheus and VictoriaMetrics, and also filters by the `cluster_id`,
+`cluster_env`, and `service_name` labels you set in
+`vmagentRemote.externalLabels`.
+
+## Install the alert rules
+
+Set `prometheus.prometheusRule.enabled: true` together with
+`scrapeMemgraphDirectly: true`; without `scrapeMemgraphDirectly`, the chart
+installs no rules. The chart creates a `PrometheusRule` in
+`prometheus.namespace`, or the release's namespace if that's empty, labeled
+with `release` set to `prometheus.serviceMonitor.kubePrometheusStackReleaseName`
+(default `kube-prometheus-stack`). By default, `kube-prometheus-stack` loads
+only rules labeled with its own release name, so set that value to match. To
+load rules whatever their labels, set
+`prometheus.prometheusSpec.ruleSelectorNilUsesHelmValues: false` in your
+`kube-prometheus-stack` values:
+
+```yaml
+scrapeMemgraphDirectly: true
+
+prometheus:
+  serviceMonitor:
+    enabled: true
+  prometheusRule:
+    enabled: true
+    snapshotStaleHours: 6
+```
+
+The rules read only Memgraph series with this release's `cluster` label,
+which only the chart's `ServiceMonitor` and `vmagentRemote` add.
+`MemgraphPodsMissing` reads `kube-state-metrics` for the release's namespace
+and StatefulSets instead. If neither is enabled, the
+install fails with this error:
+
+```plaintext copy=false
+prometheus.prometheusRule needs prometheus.serviceMonitor.enabled or vmagentRemote.enabled: the rules read only series with the cluster label those scrapes add.
+```
+
+With the rules enabled, `prometheus.cluster` may hold only letters, digits,
+`_`, `.`, and `-`; any other character fails the install.
+
+`prometheus.prometheusRule.snapshotStaleHours` sets how many hours a database
+can go without a new snapshot before `MemgraphSnapshotStale` fires. It takes a
+number, such as `6` or `1.5`, and `0` uses the default of 6. Any other value
+fails the install.
+
+To route the alerts to email, Slack, or a pager, configure Alertmanager; the
+rules set `severity` to `warning` or `critical` for routing.
+
+## Alerts
+
+The HA chart installs all the rules below. The standalone chart installs the
+ones marked "Both". Most alerts name the cluster and the instance or database
+they're about; the Kubernetes alerts name the pod or StatefulSet.
+
+### Availability
+
+| Alert | Severity | Charts | Fires when |
+| ----- | -------- | ------ | ---------- |
+| `MemgraphTargetDown` | warning | Both | Prometheus can't scrape an instance it scraped in the last 7 days, for 1 minute. |
+| `MemgraphPodsMissing` | warning | Both | A Memgraph StatefulSet has fewer ready pods than it asks for, for 5 minutes. Kubernetes only. |
+| `MemgraphRestarted` | warning | Both | A Memgraph container restarted in the last 15 minutes, for a reason other than running out of memory. Kubernetes only. |
+| `MemgraphOOMKilled` | critical | Both | A Memgraph container was killed for running out of memory in the last 15 minutes. Kubernetes only. |
+
+A pod that's deleted, or a StatefulSet scaled down, has no target, so
+`MemgraphTargetDown` doesn't fire for it; `MemgraphPodsMissing` covers a pod
+that's missing while the StatefulSet still asks for it.
+
+### High availability
+
+| Alert | Severity | Charts | Fires when |
+| ----- | -------- | ------ | ---------- |
+| `MemgraphWriteableMainsNotOne` | critical | HA | The number of instances that accept writes as MAIN isn't exactly one, for 1 minute. |
+| `MemgraphFailoverFailed` | critical | HA | A failover failed in the last 5 minutes. |
+| `MemgraphMixedVersions` | warning | HA | The instances run different Memgraph versions, for 1 hour. |
+| `MemgraphNoRaftLeader` | critical | HA | The coordinators have no Raft leader, for 1 minute. |
+| `MemgraphCoordinatorsDown` | critical | HA | No coordinator reports its Raft status, for 1 minute. |
+| `MemgraphCoordinatorPartitioned` | warning | HA | A coordinator can't see a leader while another coordinator can, for 5 minutes. |
+| `MemgraphRaftTermChurn` | warning | HA | More than two leader elections happened in 15 minutes. |
+| `MemgraphCoordinatorLagging` | warning | HA | A coordinator hasn't answered the Raft leader for more than 5 seconds, for 1 minute. |
+
+### Replication
+
+| Alert | Severity | Charts | Fires when |
+| ----- | -------- | ------ | ---------- |
+| `MemgraphReplicaLost` | warning | HA | The MAIN can't reach a REPLICA, for 5 minutes. |
+| `MemgraphReplicaDiverged` | critical | HA | A REPLICA's data diverged from the MAIN's, for 1 minute. |
+| `MemgraphReplicaFallingBehind` | warning | HA | A REPLICA is more than 1,000 transactions behind and the gap keeps growing, for 5 minutes. |
+| `MemgraphStrictSyncAborts` | critical | HA | [`STRICT_SYNC`](/database-management/clustering/replication/how-replication-works#strict_sync-replication-mode) commits were rolled back because of a REPLICA in the last 5 minutes. |
+| `MemgraphSyncReplicaUnconfirmed` | warning | HA | A REPLICA kept failing to confirm commits, for 5 minutes. |
+| `MemgraphReplicaRecoveryFailing` | warning | HA | The MAIN failed to recover a REPLICA in the last 10 minutes. |
+
+`MemgraphSyncReplicaUnconfirmed` counts failures over the last 5 minutes, so
+it can keep firing for a few minutes after the REPLICA is back.
+
+### Queries
+
+| Alert | Severity | Charts | Fires when |
+| ----- | -------- | ------ | ---------- |
+| `MemgraphQueryErrorRatioHigh` | warning | Both | More than 5% of queries on a database fail with an error, for 10 minutes. Aborted queries don't count. |
+| `MemgraphQueriesHitMemoryLimit` | warning | Both | A query was aborted for hitting the memory limit in the last 5 minutes. |
+| `MemgraphQueriesTimingOut` | warning | Both | More than 1% of queries on a database time out, for 10 minutes. |
+
+### Memory and snapshots
+
+| Alert | Severity | Charts | Fires when |
+| ----- | -------- | ------ | ---------- |
+| `MemgraphMemoryNearLimit` | warning | Both | An instance uses more than 90% and up to 95% of its `--memory-limit`, for 5 minutes. |
+| `MemgraphMemoryCritical` | critical | Both | An instance uses more than 95% of its `--memory-limit`, for 2 minutes. |
+| `MemgraphUnreleasedDeltasHigh` | warning | Both | A database has kept more than 10,000 unreleased [deltas](/fundamentals/storage-memory-usage#in-memory-transactional-storage-mode-default) for 5 minutes. A long-running transaction can stop garbage collection from releasing them. |
+| `MemgraphSnapshotFailing` | critical or warning | Both | A snapshot failed in the last 30 minutes: critical when the disk is full, warning for any other reason. |
+| `MemgraphSnapshotStale` | warning | Both | A database has had no new snapshot for longer than `snapshotStaleHours`, for 10 minutes. |
+
+`MemgraphSnapshotStale` keeps firing for a database switched to
+`IN_MEMORY_ANALYTICAL`, which takes no periodic snapshots. Silence it in
+Alertmanager for that database.
+
+### License
+
+| Alert | Severity | Charts | Fires when |
+| ----- | -------- | ------ | ---------- |
+| `MemgraphLicenseExpiringSoon` | warning | Both | The Enterprise license expires in less than 30 days and at least 7, for 1 hour. |
+| `MemgraphLicenseExpiringCritical` | critical | Both | The Enterprise license expires in less than 7 days, or has expired in the last 7 days. |
+
+When the license expires, Memgraph stops serving metrics.
+`MemgraphLicenseExpiringCritical` and `MemgraphTargetDown` fire for 7 days
+after that, and `MemgraphCoordinatorsDown` fires for an HA cluster. The other
+alerts that read Memgraph metrics can't fire until you [renew the
+license](/database-management/enabling-memgraph-enterprise).
+
+## Use the dashboards and alerts without the Helm charts
+
+The dashboards and rules work with any Prometheus that scrapes Memgraph's
+[OpenMetrics endpoint](/database-management/monitoring#prometheus-scrape-configuration),
+as long as each series carries the `cluster` and `instance` labels. In a static
+scrape configuration, set them on each target. The rules don't read `job`, so
+`job_name` can be anything:
+
+```yaml
+scrape_configs:
+  - job_name: memgraph
+    static_configs:
+      - targets: ["memgraph-host:9091"]
+        labels:
+          cluster: production
+          instance: memgraph-1
+```
+
+Import the dashboards from their JSON files, as described in [Install the
+dashboards](#install-the-dashboards). Outside Kubernetes, the panels and
+alerts that need Kubernetes metrics stay empty or never fire.
+
+To get the alert rules as a plain Prometheus rules file, render them from the
+chart and keep the `spec` of the `PrometheusRule`, which holds the rule
+groups. These commands render the HA chart's rules into
+`memgraph-rules.yml`; for a standalone instance, render `memgraph/memgraph`
+instead, with the same template path:
+
+```bash
+helm repo add memgraph https://memgraph.github.io/helm-charts
+helm template memgraph memgraph/memgraph-high-availability \
+  --set scrapeMemgraphDirectly=true \
+  --set prometheus.serviceMonitor.enabled=true \
+  --set prometheus.prometheusRule.enabled=true \
+  --set prometheus.cluster=production \
+  --show-only templates/prometheusrule-memgraph.yaml \
+  | yq '.spec' > memgraph-rules.yml
+```
+
+Set `prometheus.cluster` to the `cluster` label your scrape sets, so the rules
+read your series.

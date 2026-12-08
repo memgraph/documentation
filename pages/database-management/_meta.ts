@@ -7,6 +7,7 @@ export default {
   "enabling-memgraph-enterprise": "Enabling Memgraph Enterprise",
   "logs": "Logs",
   "monitoring": "Monitoring",
+  "grafana-dashboards-and-alerts": "Grafana dashboards and alerts",
   "multi-tenancy": "Multi-tenancy",
   "tenant-profiles": "Tenant profiles",
   "query-metadata": "Query metadata",
