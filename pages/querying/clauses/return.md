@@ -1,6 +1,6 @@
 ---
 title: RETURN clause
-description: Gain insights into the RETURN clause in Memgraph. A documentation, designed to simplify complexities for smooth graph computing and better developer experience. 
+description: Return nodes, relationships, properties and expressions from a query, and rename, deduplicate, aggregate, order and limit the results.
 ---
 
 # RETURN clause
@@ -225,12 +225,12 @@ RETURN AVG(c.population) as average_population;
 ```
 Output:
 
-```nocopy
-+-----------------------------------------------------------------------------------------------------+
-| population                                                                                          |
-+-----------------------------------------------------------------------------------------------------+
-| 72,000,000                                                                                           |
-+-----------------------------------------------------------------------------------------------------+
+```plaintext copy=false
++--------------------+
+| average_population |
++--------------------+
+| 7.2e+07            |
++--------------------+
 ```
 
 Aggregations functions can be also used with `DISTINCT` operator, which will perform calculations only on unique values:
@@ -241,12 +241,12 @@ RETURN AVG(DISTINCT c.population) AS average_population;
 ```
 Output:
 
-```nocopy
-+-----------------------------------------------------------------------------------------------------+
-| average_population                                                                                  |
-+-----------------------------------------------------------------------------------------------------+
-| 74,500,000                                                                                            |
-+-----------------------------------------------------------------------------------------------------+
+```plaintext copy=false
++--------------------+
+| average_population |
++--------------------+
+| 7.45e+07           |
++--------------------+
 ```
 ## 12. Limiting the number of returned results
 
@@ -263,14 +263,14 @@ Since the patterns which are matched can come in any order, it is very useful to
 be able to enforce some ordering among the results. In such cases, you can use
 the `ORDER BY` sub-clause.
 
-For example, the following query will get all `:Person` nodes and order them by
+For example, the following query gets all `:Person` nodes and orders them by
 their names:
 
 ```cypher
 MATCH (n:Person) RETURN n ORDER BY n.name;
 ```
 
-By default, ordering will be ascending. To change the order to be descending,
+By default, ordering is ascending. To change the order to be descending,
 you should append `DESC`.
 
 For example, you can use this query to order people by their name descending:
@@ -279,7 +279,7 @@ For example, you can use this query to order people by their name descending:
 MATCH (n:Person) RETURN n ORDER BY n.name DESC;
 ```
 
-You can also order by multiple variables. The results will be sorted by the
+You can also order by multiple variables. The results are sorted by the
 first variable listed. If the values are equal, the results are sorted by the
 second variable, and so on.
 
@@ -289,17 +289,25 @@ For example, ordering by first name descending and last name ascending:
 MATCH (n:Person) RETURN n ORDER BY n.name DESC, n.lastName;
 ```
 
-Note that `ORDER BY` sees only the variable names as carried over by `RETURN`.
-This means that the following will result in an error.
+`ORDER BY` can use the variables from before `RETURN` as well as the aliases
+`RETURN` defines, so both of these queries work:
 
 ```cypher
 MATCH (old:Person) RETURN old AS new ORDER BY old.name;
+MATCH (old:Person) RETURN old AS new ORDER BY new.name;
 ```
 
-Instead, the `new` variable must be used:
+If `RETURN` aggregates, `ORDER BY` can use only the returned columns. The
+following query fails with `Unbound variable: n`:
 
 ```cypher
-MATCH (old:Person) RETURN old AS new ORDER BY new.name;
+MATCH (n:Person) RETURN n.name AS name, count(*) AS c ORDER BY n.age;
+```
+
+Order by a returned column instead:
+
+```cypher
+MATCH (n:Person) RETURN n.name AS name, count(*) AS c ORDER BY name;
 ```
 
 The `ORDER BY` sub-clause may come in handy with `SKIP` and/or `LIMIT`
@@ -309,7 +317,7 @@ sub-clauses. For example, to get the oldest person you can use the following:
 MATCH (n:Person) RETURN n ORDER BY n.age DESC LIMIT 1;
 ```
 
-You can also order result before returning them. The following query will order
+You can also order results before returning them. The following query orders
 all the nodes according to name, and then return them in a list. 
 
 ```cypher
@@ -317,6 +325,10 @@ MATCH (n)
 WITH n ORDER BY n.name DESC
 RETURN collect(n.name) AS names;
 ```
+
+Since Memgraph 3.15, you can leave out the `WITH` and write `ORDER BY`, `SKIP`
+and `LIMIT` on their own between clauses. See [standalone ORDER BY, SKIP and
+LIMIT](/querying/clauses/with#4-standalone-order-by-skip-and-limit).
 
 `ORDER BY` can sort a column that holds values of different types, for
 example a property that is a number on some nodes and a string on others.

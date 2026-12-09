@@ -1,6 +1,6 @@
 ---
 title: Read and modify data
-description: Understand the effective ways of reading and modifying data in Memgraph. The perfect resource for efficient graph computing.
+description: Read data with MATCH, WHERE and RETURN, and change it with CREATE, SET, MERGE, REMOVE and DELETE.
 ---
 
 # Read and modify data
@@ -162,7 +162,7 @@ clause can also be used to:
 - order results with `ORDER BY` sub-clause and
 - perform aggregations (such as `count`).
 
-More details on `RETURN` can be found [here](/querying/clauses/return).
+For more details, see the [`RETURN` clause](/querying/clauses/return).
 
 ### SKIP & LIMIT
 
@@ -218,17 +218,25 @@ For example, ordering by first name descending and last name ascending:
 MATCH (n:Person) RETURN n ORDER BY n.name DESC, n.lastName;
 ```
 
-Note that `ORDER BY` sees only the variable names as carried over by `RETURN`.
-This means that the following will result in an error.
+`ORDER BY` can use the variables from before `RETURN` as well as the aliases
+`RETURN` defines, so both of these queries work:
 
 ```cypher
 MATCH (old:Person) RETURN old AS new ORDER BY old.name;
+MATCH (old:Person) RETURN old AS new ORDER BY new.name;
 ```
 
-Instead, the `new` variable must be used:
+If `RETURN` aggregates, `ORDER BY` can use only the returned columns. The
+following query fails with `Unbound variable: n`:
 
 ```cypher
-MATCH (old:Person) RETURN old AS new ORDER BY new.name;
+MATCH (n:Person) RETURN n.name AS name, count(*) AS c ORDER BY n.age;
+```
+
+Order by a returned column instead:
+
+```cypher
+MATCH (n:Person) RETURN n.name AS name, count(*) AS c ORDER BY name;
 ```
 
 The `ORDER BY` sub-clause may come in handy with `SKIP` and/or `LIMIT`
@@ -246,6 +254,10 @@ MATCH (n)
 WITH n ORDER BY n.name DESC
 RETURN collect(n.name) AS names;
 ```
+
+Since Memgraph 3.15, you can leave out the `WITH` and write `ORDER BY`, `SKIP`
+and `LIMIT` on their own between clauses. See [standalone ORDER BY, SKIP and
+LIMIT](/querying/clauses/with#4-standalone-order-by-skip-and-limit).
 
 ### Aggregating
 

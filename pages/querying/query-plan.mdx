@@ -217,15 +217,17 @@ results.
 
 Each of the mentioned operators in the query plan represents a particular operation that will be performed on the data. 
 
-The following table lists all the operators currently supported by Memgraph:
+The following table lists the operators you are most likely to see in a query plan. It doesn't list every operator Memgraph uses:
 
 | Operator                      | Description                                                                                                                |
 | ----------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
 | `Accumulate`                    | Accumulates the input it received.                                                                                       |
 | `Aggregate`                     | Aggregates the input it received.                                                                                        |
 | `Apply`                         | Joins the returned symbols from two branches of execution.                                                               |
+| `CacheProperties`               | Reads several properties of one node or relationship in a single pass over its properties, for the operator above it to use. Controlled by [`--query-cache-properties`](#query-cache-propertiestrue). |
 | `CallProcedure`                 | Calls a procedure.                                                                                                       |
 | `Cartesian`                     | Applies the Cartesian product (the set of all possible ordered combinations consisting of one member from each of those sets) on the input it received. |
+| `Conditional`                   | Runs, for each input row, the branch of the first `WHEN` predicate that holds, or the `ELSE` branch. Used for [conditional subqueries](/querying/clauses/call#18-conditional-subqueries-with-when). |
 | `ConstructNamedPath`            | Creates a path.                                                                                                          |
 | `CreateNode`                    | Creates a node.                                                                                                          |
 | `CreateExpand`                  | Creates edges and  new nodes to connect with existing nodes.                                                             |
@@ -251,16 +253,24 @@ The following table lists all the operators currently supported by Memgraph:
 | `PeriodicSubquery`              | Batches the write query after a specified amount of rows. Used for batching subqueries.                                  |
 | `Produce`                       | Produces results.                                                                                                        |
 | `RemoveLabels`                  | Removes a variable number of node labels.                                                                                |
+| `RemoveNestedProperty`          | Removes a key from a map stored in a node or relationship property, as in `REMOVE n.address.zip`.                        |
 | `RemoveProperty`                | Removes a node or relationship property.                                                                                 |
+| `RollUpApply`                   | Runs a branch for each input row and folds its rows into one value: a list for a pattern comprehension, a boolean for `exists()` or a number for `COUNT {}`. |
 | `ScanAll`                       | Produces all nodes in the database.                                                                                      |
 | `ScanAllById`                   | Produces nodes with a certain index.                                                                                     |
+| `ScanAllByEdgeId`               | Produces the relationship with a certain ID, together with its start and end nodes.                                      |
+| `ScanAllByEdgeProperty`         | Produces relationships with a certain property, using a [global edge property index](/fundamentals/indexes#global-edge-property-index). |
+| `ScanAllByEdgeType`             | Produces relationships of a certain type, using an [edge-type index](/fundamentals/indexes#edge-type-index).             |
+| `ScanAllByEdgeTypeProperty`     | Produces relationships of a certain type and property, using an [edge-type property index](/fundamentals/indexes#edge-type-property-index). |
 | `ScanAllByLabel`                | Produces nodes with a certain label.                                                                                     |
 | `ScanAllByLabelProperties`      | Produces nodes with a certain label and properties.                                                                      |
 | `ScanAllByPointDistance`        | Produces nodes with a certain distance from a given [Point](/fundamentals/data-types#point).                             |
 | `SetLabels`                     | Sets node labels of variable length.                                                                                     |
+| `SetNestedProperty`             | Sets a key in a map stored in a node or relationship property, as in `SET n.address.city = 'Split'`.                     |
 | `SetProperty`                   | Sets a node or relationship property.                                                                                    |
 | `SetProperties`                 | Sets a list of node or relationship properties.                                                                          |
 | `Skip`                          | Skips certain rows from the pull chain.                                                                                  |
+| `Union`                         | Combines the rows of its two input branches. For `UNION`, a `Distinct` operator above it removes duplicate rows.         |
 | `Unwind`                        | Unwinds an expression to multiple records.                                                                               |
 | `Distinct`                      | Applies a distinct filter on the input it received.                                                                      |
 
@@ -633,6 +643,37 @@ Here is the query plan obtained with the `EXPLAIN` query:
 Only the left branch from the Cartesian product will be cached. If the left
 branch produces too many records, Cartesian product can cause memory overhead.
 To avoid that, you can set `--cartesian-product-enabled` to `false`.
+
+{<h3 id="query-cache-propertiestrue" className="custom-header"><code>--query-cache-properties=true</code></h3>}
+
+This parameter controls whether the query planner may add a `CacheProperties`
+operator. The operator reads several properties of one node or relationship in
+a single pass, instead of one lookup for each time the query names a property.
+
+The planner adds it where that saves lookups: a `RETURN` or `WITH` that
+projects several properties of one variable, an aggregation that names the same
+property more than once, and some `WHERE` clauses that name the same property
+more than once. A query that reads each property once doesn't get it.
+
+```cypher
+EXPLAIN MATCH (n:Person) RETURN n.name, n.age, n.city;
+```
+
+```plaintext copy=false
++-------------------------------------------------------------------------+
+| QUERY PLAN                                                              |
++-------------------------------------------------------------------------+
+| " * Produce {n.name, n.age, n.city}"                                    |
+| " * CacheProperties {n.name -> anon2, n.age -> anon3, n.city -> anon4}" |
+| " * Filter (n :Person)"                                                 |
+| " * ScanAll (n)"                                                        |
+| " * Once"                                                               |
++-------------------------------------------------------------------------+
+```
+
+Results are the same either way; the parameter only affects how long a query
+takes. Set it to `false` to read one property per lookup, as versions before
+3.15 did.
 
 {<h3 id="query-cost-plannertrue" className="custom-header"><code>--query-cost-planner=true</code></h3>}
 
