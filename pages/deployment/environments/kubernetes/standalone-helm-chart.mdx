@@ -197,6 +197,56 @@ recovery from backup takes longer than that, update the configuration to the
 value that is high enough. The liveness and readiness probe have to succeed at
 least once in 5 minutes for a pod to be considered ready.
 
+## Memory limit
+
+If you set a container memory limit in `resources.limits.memory` and
+`memgraphConfig` doesn't set `--memory-limit` (or `--memory_limit`), the chart runs Memgraph with
+`--memory-limit` at 90% of the container limit, in MiB. Memgraph then refuses
+queries that need more memory before the kernel kills the container for
+running out of it.
+
+Without the flag, Memgraph sizes its limit from the node's memory, not the
+container's; see [memory
+limit](/fundamentals/storage-memory-usage#control-instance-memory-usage).
+
+```yaml
+resources:
+  limits:
+    memory: 2Gi   # the chart adds --memory-limit=1843
+```
+
+To choose the value yourself, add `--memory-limit` to `memgraphConfig`, and
+keep it below the container limit. Helm replaces the whole list, so keep the
+chart's default flags in it:
+
+```yaml
+memgraphConfig:
+  - "--data-directory=/var/lib/memgraph/mg_data"
+  - "--also-log-to-stderr=true"
+  - "--memory-limit=1500"
+```
+
+The chart's flag overrides a
+`--memory-limit` in Memgraph's configuration file
+(`/etc/memgraph/memgraph.conf`, or the file `MEMGRAPH_CONFIG` names), so set it
+in `memgraphConfig` instead. The chart reads the container limit in plain
+bytes, or the suffixes `k`, `M`, `G`, `T`, `Ki`, `Mi`, `Gi`, and `Ti`; with any
+other unit, the install fails and asks you to set `--memory-limit` in
+`memgraphConfig`.
+
+<Callout type="warning">
+When you upgrade a release that sets a container memory limit to chart
+version 1.1.0 or later, the new
+`--memory-limit` restarts the pod. If the data already uses more than 90% of
+the container limit, recovery fails at startup.
+
+Before upgrading, compare `memory_tracked` from [`SHOW STORAGE
+INFO`](/fundamentals/storage-memory-usage#inspect-memory-usage), or **Memory
+used** on the [Memory and storage](/database-management/grafana-dashboards-and-alerts#memory-and-storage) dashboard, with
+90% of the container limit. If recovery fails, the pod never becomes ready:
+raise `limits.memory` or set `--memory-limit`, then run `helm upgrade` again.
+</Callout>
+
 ## System configuration
 
 The Helm chart will set the linux kernel `vm.max_map_count` parameter to `524288` by default 
@@ -398,23 +448,34 @@ does not scrape anything. You still enable a scraper:
 The same `scrapeMemgraphDirectly` switch governs both paths. When it is `false`, those
 scrapers read the `mg-exporter` instead, which requires `prometheus.enabled: true`.
 
+On a direct scrape, both scrapers label every series with `instance`, the pod
+name, and `cluster`, the release name. Set `prometheus.cluster` to use another
+`cluster` value, such as when several deployments send metrics to one
+Prometheus. The [Grafana dashboards and alert
+rules](/database-management/grafana-dashboards-and-alerts) filter by these
+labels, and [Labels](/database-management/grafana-dashboards-and-alerts#labels) covers an upgrade change to
+`instance`.
+
 <Callout type="info">
 Direct scraping requires Memgraph >= 3.11. When `scrapeMemgraphDirectly: true`, the
 chart runs Memgraph with `--metrics-format=OpenMetrics` and exposes the metrics port
 automatically — you do **not** need to set `service.enableHttpMonitoring`. The endpoint
 is served over plain HTTP. The metric names differ from the legacy JSON exporter, so use
-the bundled **Memgraph OpenMetrics** dashboard (see below).
+the [Memgraph dashboards](/database-management/grafana-dashboards-and-alerts) (see below).
 </Callout>
 
 #### Grafana dashboard for direct scraping
 
-Set `prometheus.grafanaDashboard.enabled: true` to ship the bundled "Memgraph
-OpenMetrics" Grafana dashboard as a `ConfigMap` (labelled `grafana_dashboard`) for a
-Grafana sidecar (e.g. the one bundled with `kube-prometheus-stack`) to auto-load. The
-dashboard uses a datasource template variable, so it binds to Grafana's default
-Prometheus. The `ConfigMap` must live in a namespace the sidecar watches — set
-`prometheus.grafanaDashboard.namespace` to Grafana's namespace (or run the sidecar with
-`searchNamespace: ALL`).
+Set `prometheus.grafanaDashboard.enabled: true` to ship Memgraph's Grafana
+dashboards as `ConfigMap`s (labeled `grafana_dashboard`) for a Grafana sidecar,
+such as the one in `kube-prometheus-stack`, to load. With
+`scrapeMemgraphDirectly: true`, the chart also ships dashboards that need
+Memgraph 3.15 or later; see [Grafana dashboards and
+alerts](/database-management/grafana-dashboards-and-alerts) for which ones and
+what each shows. Without it, only the Memgraph OpenMetrics dashboard installs,
+and it shows no data from `mg-exporter`. The `ConfigMap`s must be in a
+namespace the Grafana sidecar watches; see [Install the
+dashboards](/database-management/grafana-dashboards-and-alerts#install-the-dashboards).
 
 ```yaml
 prometheus:
@@ -427,6 +488,26 @@ prometheus:
 A second dashboard, **Memgraph Logs**, covers the logs shipped by `vectorRemote` and is
 enabled with `vectorRemote.grafanaDashboard.enabled: true` — see
 [Grafana dashboards](#grafana-dashboards).
+
+#### Alert rules
+
+Set `prometheus.prometheusRule.enabled: true`, with `scrapeMemgraphDirectly: true`,
+to install Memgraph's alert rules as a `PrometheusRule`. Without
+`scrapeMemgraphDirectly`, the chart installs no rules. The rules need Memgraph
+3.15 or later. If neither the `ServiceMonitor` nor `vmagentRemote` is enabled,
+the install fails. See [Install the alert
+rules](/database-management/grafana-dashboards-and-alerts#install-the-alert-rules) for the other requirements, and
+[Alerts](/database-management/grafana-dashboards-and-alerts#alerts) for each alert.
+
+```yaml
+scrapeMemgraphDirectly: true
+
+prometheus:
+  serviceMonitor:
+    enabled: true
+  prometheusRule:
+    enabled: true
+```
 
 ### Remote metrics and logs
 
@@ -563,13 +644,16 @@ A ready-to-use example values file is available in the Helm charts repository:
 
 #### Grafana dashboards
 
-The chart bundles two dashboards, each shipped as its own `ConfigMap` (labelled
-`grafana_dashboard`) for a Grafana sidecar to auto-load, and each behind its own flag:
+The chart ships its dashboards as `ConfigMap`s (labeled `grafana_dashboard`) for a
+Grafana sidecar to auto-load, behind two flags:
 
 | Dashboard | Enable with | Shows |
 | --------- | ----------- | ----- |
-| **Memgraph OpenMetrics** | `prometheus.grafanaDashboard.enabled: true` | The metrics `vmagentRemote` scrapes and remote-writes |
+| **Memgraph OpenMetrics** | `prometheus.grafanaDashboard.enabled: true` | Every Memgraph metric, one panel each |
 | **Memgraph Logs** | `vectorRemote.grafanaDashboard.enabled: true` | The logs `vectorRemote` ships to VictoriaLogs |
+
+With `scrapeMemgraphDirectly: true`, `prometheus.grafanaDashboard.enabled` also ships
+the [Memgraph dashboards](/database-management/grafana-dashboards-and-alerts).
 
 ```yaml
 prometheus:
@@ -747,7 +831,7 @@ The following table lists the configurable parameters of the Memgraph standalone
 | `labels.statefulSetLabels`                                   | Additional labels to add to the StatefulSet.                                                                                                 | `{}`                                     |
 | `labels.podLabels`                                           | Additional labels to add to the Pod.                                                                                                         | `{}`                                     |
 | `extraEnv`                                                   | Additional environment variables passed to the Memgraph container.                                                                           | `[]`                                     |
-| `resources`                                                  | CPU/Memory resource requests/limits. Left empty by default.                                                                                  | `{}`                                     |
+| `resources`                                                  | CPU/Memory resource requests/limits. Left empty by default. A `limits.memory` sets `--memory-limit` to 90% of it, unless `memgraphConfig` sets one. | `{}`                                     |
 | `serviceAccount.create`                                      | Whether a service account should be created.                                                                                                 | `true`                                   |
 | `serviceAccount.annotations`                                 | Annotations to add to the service account.                                                                                                   | `{}`                                     |
 | `serviceAccount.name`                                        | Name of the service account to use. If empty and `create` is `true`, a name is generated.                                                    | `""`                                     |
@@ -787,9 +871,12 @@ The following table lists the configurable parameters of the Memgraph standalone
 | `prometheus.serviceMonitor.enabled`                          | Deploy a `ServiceMonitor` object for Prometheus scraping.                                                                                    | `true`                                   |
 | `prometheus.serviceMonitor.kubePrometheusStackReleaseName`   | Release name under which `kube-prometheus-stack` is installed.                                                                               | `kube-prometheus-stack`                  |
 | `prometheus.serviceMonitor.interval`                         | How often Prometheus pulls data from Memgraph's exporter.                                                                                    | `15s`                                    |
-| `prometheus.grafanaDashboard.enabled`                        | Ship the bundled "Memgraph OpenMetrics" Grafana dashboard as a `ConfigMap` for a Grafana sidecar to auto-load.                               | `false`                                  |
+| `prometheus.grafanaDashboard.enabled`                        | Ship Memgraph's Grafana dashboards as `ConfigMap`s for a Grafana sidecar to load. See [Grafana dashboards and alerts](/database-management/grafana-dashboards-and-alerts).                                               | `false`                                  |
 | `prometheus.grafanaDashboard.namespace`                      | Namespace for the dashboard `ConfigMap`; must be one the Grafana sidecar watches. Defaults to `prometheus.namespace`, else release namespace. | `""`                                     |
 | `prometheus.grafanaDashboard.label`                          | Label the Grafana sidecar selects dashboards by.                                                                                            | `grafana_dashboard`                      |
+| `prometheus.cluster`                                         | Value of the `cluster` label a direct scrape sets on Memgraph series. Defaults to the release name. With alert rules enabled, only letters, digits, `_`, `.`, and `-`. | `""`                                     |
+| `prometheus.prometheusRule.enabled`                          | Install Memgraph's alert rules as a `PrometheusRule`. Needs `scrapeMemgraphDirectly` and the `ServiceMonitor` or `vmagentRemote`.            | `false`                                  |
+| `prometheus.prometheusRule.snapshotStaleHours`               | Hours without a new snapshot before `MemgraphSnapshotStale` fires. `0` uses the default of 6.                                                              | `6`                                      |
 | `vmagentRemote.enabled`                                      | Deploy a vmagent Deployment that scrapes mg-exporter (or Memgraph directly when `scrapeMemgraphDirectly=true`) and remote-writes to a Prometheus-compatible endpoint. | `false`                                  |
 | `vmagentRemote.namespace`                                    | Namespace for the vmagent Deployment and its resources. Defaults to `prometheus.namespace` when empty.                                       | `""`                                     |
 | `vmagentRemote.image.repository`                             | vmagent image repository.                                                                                                                    | `victoriametrics/vmagent`                |
