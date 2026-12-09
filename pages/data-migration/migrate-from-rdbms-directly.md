@@ -18,6 +18,13 @@ directly from the source system arises from the fact that users so far needed to
 convert the data from the source system to CSV files in order to migrate to
 Memgraph. Make sure you read both tutorials to see what fits your needs.
 
+<Callout type="info">
+From Memgraph 3.13, the `migrate` procedures need a Memgraph Enterprise
+license, like the [`cross_database`](/advanced-algorithms/available-algorithms/cross_database)
+module they call. See [Enable Memgraph
+Enterprise](/database-management/enabling-memgraph-enterprise).
+</Callout>
+
 In two of our blog posts, we've covered the [differences between relational and
 graph database](https://memgraph.com/blog/graph-database-vs-relational-database)
 and outlined the [benefits of graph
@@ -39,6 +46,7 @@ To follow along, you will need:
 - **Memgraph MAGE** which includes **Memgraph** and **MAGE**, an advanced graph
   algorithms and modules library. To install the Memgraph MAGE and set it up,
 please follow the [getting started guide](/getting-started).
+- A [Memgraph Enterprise license](/database-management/enabling-memgraph-enterprise).
 - (optional) A running relational database either with your own schema and data
   or the data we provided to populate the tables. Here we will be using PostgreSQL, but
   you can also choose whatever external source, if it is supported inside 
