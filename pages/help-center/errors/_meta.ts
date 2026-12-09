@@ -5,6 +5,7 @@ export default {
   "high-availability": "High availability",
   "memory": "Memory",
   "modules": "Modules",
+  "multi-tenancy": "Multi-tenancy",
   "ports": "Ports",
   "python-modules": "Python modules",
   "replication": "Replication",

@@ -1,13 +1,13 @@
 ---
 title: Impersonate user
-description: Learn how the impersonate user feature enables authorized users to execute queries with the full permissions and context of another user.
+description: Run queries as another user, with that user's permissions and context, and control who can impersonate whom with the IMPERSONATE_USER privilege.
 ---
 
 import { Callout } from 'nextra/components'
 import {CommunityLinks} from '/components/social-card/CommunityLinks'
 
 
-# Impersonate user (Enterprise)
+# Impersonate user <sup style={{ fontSize: '0.6em', color: '#888' }}>Enterprise</sup>
 
 
 
@@ -17,10 +17,7 @@ permissions and context of the impersonated user. This means they can execute
 queries and perform actions exactly as the impersonated user, with all
 associated privileges.
 
-This feature provides a powerful tool for managing user permissions, debugging,
-and performing administrative tasks. By leveraging the ability to impersonate
-other users, you can ensure more efficient management of users and roles while
-maintaining robust security and access control within your graph database.
+Use it to check user permissions, debug, and perform administrative tasks.
 
 <Callout type="info">
 
@@ -33,15 +30,15 @@ on how to enable it, refer to the
 
 ## Targeting impersonation
 
-The impersonated user is defined at the session start, as shown in the example
-using the Neo4j Python driver:
+The driver sends the impersonated user with each transaction or auto-commit
+query. In the Neo4j Python driver, you set it for a session:
 
 ```python
 with driver.session(impersonated_user="user1") as session:
-    # queries here will be executed as if user1 executed them
+    # queries here run as if user1 ran them
 ```
 
-During this session, all queries will be executed with the privileges and
+During this session, all queries run with the privileges and
 context of the impersonated user (`user1` in this case), effectively "switching"
 the identity for the duration of the session.
 
@@ -56,7 +53,7 @@ Only certain users or roles have the ability to impersonate other users. These p
 
 The `GRANT IMPERSONATE_USER` query allows a user or role to impersonate specific users or all users. The syntax and behavior are as follows:
 
-```cypher
+```cypher template
 GRANT IMPERSONATE_USER [*] [list of users] TO user/role;
 ```
 
@@ -80,7 +77,7 @@ GRANT IMPERSONATE_USER * TO admin_user;
 The `DENY IMPERSONATE_USER` denies impersonation rights to specific users or roles, allowing you to restrict who can impersonate whom.
 The syntax and behavior are as follows:
 
-```cypher
+```cypher template
 DENY IMPERSONATE_USER list of users TO user/role;
 ```
 
@@ -98,7 +95,7 @@ DENY IMPERSONATE_USER user1,user2 TO admin;
 The `REVOKE IMPERSONATE_USER` removes the impersonation rights for a given user or role. It revokes all impersonation permissions for the specified user/role.
 The syntax and behavior are as follows:
 
-```cypher
+```cypher template
 REVOKE IMPERSONATE_USER FROM user/role;
 ```
 
@@ -110,10 +107,7 @@ Here is an example of revoking all impersonation permissions for the `admin` rol
 REVOKE IMPERSONATE_USER FROM admin;
 ```
 
-<Callout type="info">
-**Important things to note**
-
-When using the `GRANT` or `DENY` commands, you must provide exhaustive lists of users. This means that the existing configuration will be replaced by the new list provided.
+When using the `GRANT` or `DENY` commands, you must provide exhaustive lists of users. This means that the existing configuration is replaced by the new list provided.
 For example:
 - First command:
   ```cypher
@@ -123,10 +117,45 @@ For example:
   ```cypher
   GRANT IMPERSONATE_USER user3 TO admin;
   ```
-  After the second command, the `admin` role will only be able to impersonate `user3`, even though the first command allowed impersonation of `user1` and `user2`.
+  After the second command, the `admin` role can only impersonate `user3`, even though the first command allowed impersonation of `user1` and `user2`.
 
 Permissions can be granted or denied to individual users or roles. For example, an `admin` role might have impersonation privileges that individual users do not have.
 The `REVOKE` command removes any impersonation permissions for the specified user or role, ensuring that they cannot impersonate any user unless granted explicitly again.
-</Callout>
+
+### Impersonation checks
+
+Memgraph checks impersonation when a query or transaction starts with an
+impersonated user. It checks the database named by the driver, or the impersonated
+user's [main database](/database-management/multi-tenancy#users-main-database)
+if the driver doesn't name one. Memgraph combines the logged-in user's privileges
+with those of their roles on that database, as described in [privileges with
+multiple
+roles](/database-management/authentication-and-authorization/multiple-roles#privileges-with-multiple-roles).
+Impersonation works only if all of these hold:
+
+- The target user exists.
+- The combined privileges grant the `IMPERSONATE_USER` privilege.
+- The session has access to the database.
+- The user, or one of their roles on that database, lists the target user or
+  grants `*`, and none of them denies the target user with
+  `DENY IMPERSONATE_USER`.
+
+A session that has roles but no user, such as one that logs in through [single
+sign-on](/database-management/authentication-and-authorization/auth-system-integrations#single-sign-on),
+follows the same rules with its roles alone.
+
+If a check fails, the query fails and the session keeps its earlier settings.
+If the target user doesn't exist, the error is
+`Trying to impersonate a user that doesn't exist.` Any other failure gives this
+error, where `TARGET_USER` is the target user and `DATABASE` is the database
+Memgraph checked:
+
+```plaintext copy=false
+Failed to impersonate user 'TARGET_USER' on database 'DATABASE'. Make sure you have the right privileges and that the user exists.
+```
+
+Before Memgraph 3.15, a session with roles but no user could impersonate any
+user that one of its roles listed and none denied, even if no role granted
+`IMPERSONATE_USER`, a role denied it, or a role denied access to the database.
 
 <CommunityLinks/>
