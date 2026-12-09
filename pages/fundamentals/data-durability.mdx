@@ -27,12 +27,12 @@ modify configuration flags, head over to the
 [Configuration](/database-management/configuration#changing-configuration)
 page.
 
-With Memgraph Enterprise, the `data_directory` holds `databases` directory which
-splits durability files by database name. The reason for that is the
-multi-tenant architecture in Memgraph Enterprise, where the durability files for
-each database are stored under `/data_directory/databases/<db_name>`. The
-`databases` directory will exist even if you're not using the multi-tenancy
-feature.
+The data directory also holds a `databases` directory, even if you don't use
+[multi-tenancy](/database-management/multi-tenancy). With multi-tenancy, each
+database other than the default `memgraph` database stores its durability files
+in `databases/DATABASE_UUID/`. See [backup in
+multi-tenancy](/database-management/backup-and-restore#backup-in-multi-tenancy-enterprise)
+for the layout.
 
 Durability files are deleted when certain events are triggered, for example,
 exceeding the maximum number of snapshots, defined by the
@@ -99,16 +99,16 @@ enabled with snapshot interval set to zero.
 <h4 id="wal-data-integrity" className="custom-header">WAL data integrity</h4>
 
 <Callout type="info">
-Per-transaction WAL checksums were introduced in Memgraph v3.12.
+Per-transaction WAL checksums were introduced in Memgraph 3.12.
 
 WAL files written by older versions do not contain checksums and are recovered
 without integrity verification. Checksum verification applies only to WAL files
-written by Memgraph v3.12 or newer.
+written by Memgraph 3.12 or newer.
 
-Before Memgraph v3.13, a checksum mismatch anywhere in the WAL chain recovered
+Before Memgraph 3.13, a checksum mismatch anywhere in the WAL chain recovered
 the readable prefix of that file and then continued with the files after it,
 which could bring the database up with an incomplete dataset without reporting
-it. Since v3.13, damage in a completed WAL file fails recovery instead.
+it. Since Memgraph 3.13, damage in a completed WAL file fails recovery instead.
 </Callout>
 
 To guard against silent on-disk corruption, Memgraph protects WAL files with
@@ -152,7 +152,7 @@ streamed during the commit (`PrepareCommitRpc`) are not checksummed because the
 TCP transport already provides integrity guarantees.
 
 <Callout type="info">
-Snapshots are not yet protected by checksums.
+Snapshots aren't protected by checksums.
 </Callout>
 
 ### Snapshots
@@ -166,8 +166,8 @@ Nodes and relationships are divided into groups called batches.
 
 <Callout type="info"> 
 If both flags `--storage-snapshot-interval` and
-`--storage-snapshot-interval-sec` are defined, the flag
-`--storage-snapshot-interval` will be used. 
+`--storage-snapshot-interval-sec` are defined, Memgraph uses the
+`--storage-snapshot-interval` flag.
 </Callout>
 
 Snapshot creation can be made faster by using **multiple threads**. See
@@ -175,7 +175,7 @@ Snapshot creation can be made faster by using **multiple threads**. See
 
 On startup, the database state is recovered from the most recent snapshot file.
 Memgraph can read the data and build the indexes on multiple threads, using
-batches as a parallelization unit: each thread will recover one batch at a time
+batches as a parallelization unit: each thread recovers one batch at a time
 until there are no unhandled batches.
 
 This means the same batch size might not be suitable for every dataset. A
@@ -187,8 +187,8 @@ configurable](/database-management/configuration#storage) similarly to
 other durability-related settings.
 
 The timestamp of the snapshot is compared with the latest update recorded in the
-WAL file and, if the snapshot is less recent, the state of the DB will be
-recovered using the WAL file.
+WAL file and, if the snapshot is less recent, Memgraph recovers the state of the
+database using the WAL file.
 
 Memgraph has snapshot creation enabled by default. You can configure the exact
 snapshot creation behavior by [defining the relevant
@@ -200,14 +200,28 @@ CREATE SNAPSHOT;
 ```
 
 <Callout type="info">
-If another snapshot is already being created or no committed writes to the
-database have been made since the last snapshot, this query will fail with an
-error.
+If another snapshot is already being created, this query fails with an error.
 </Callout>
 
-By default, snapshot files are saved inside the `var/lib/memgraph/snapshots`
-directory. The `CREATE SNAPSHOT` query will return the path of the newly created
+By default, snapshot files are saved inside the `/var/lib/memgraph/snapshots`
+directory. The `CREATE SNAPSHOT` query returns the path of the newly created
 snapshot file.
+
+While Memgraph writes a snapshot, the file name ends in `.tmp`, for example
+`20261204091357105160_timestamp_2.tmp`. Once the snapshot is complete, Memgraph
+renames the file to its final name, without the suffix. With [parallelized
+execution](#parallelized-execution), the part files that each thread writes
+(`_vertex_part_` and `_edge_part_` files) also end in `.tmp`.
+
+Recovery skips `.tmp` files, and they don't count toward the
+`--storage-snapshot-retention-count` flag. If Memgraph stops while writing a
+snapshot, it deletes the leftover `.tmp` files from the `snapshots` directory
+of every database the next time it starts. It logs a warning for each one:
+`Deleting interrupted snapshot file PATH`.
+
+Before Memgraph 3.15, an interrupted snapshot left a partial file under a
+snapshot name. Recovery reported it as unreadable, and it counted toward the
+retention count until newer snapshots replaced it.
 
 To query which snapshots currently exist in the data directory, execute:
 ```cypher
@@ -251,17 +265,16 @@ every day at 12:00:00:
 SET DATABASE SETTING "storage.snapshot.interval" TO "0 0 12 * * *";
 ```
 
-<Callout type="info">
-Changing the configuration settings depends on the way you are using Memgraph,
-so please refer to the [configuration
-docs](/database-management/configuration#changing-configuration) for more
-information.
-</Callout>
+A database created or resumed after a run-time change uses the changed
+interval. Before Memgraph 3.15, it used the interval Memgraph started with.
+
+To set the flag at startup, see [changing
+configuration](/database-management/configuration#changing-configuration).
 
 If the interval string is an integer, then it's treated as the execution period
 in seconds. Interval can also be defined as a 6-field CRON expression (seconds, minute,
-hour, day of month, month, day of week). Standard 5-field cron references (e.g.
-[crontab.guru](https://crontab.guru/)) describe the last five fields; Memgraph
+hour, day of month, month, day of week). Standard 5-field CRON references (such
+as [crontab.guru](https://crontab.guru/)) describe the last five fields; Memgraph
 adds seconds as the first field. By setting the value to an empty string, the background process is
 paused and any currently active snapshot creation will finish.
 
@@ -270,11 +283,42 @@ background thread will pause and no snapshots will be created as long as that
 mode is active. The job will continue with the last defined interval when the
 storage mode is changed to `IN_MEMORY_TRANSACTIONAL` storage mode.
 
-<Callout type="info">
-The periodic snapshot will be skipped if another snapshot is in progress or no
-new writes have been committed since the last snapshot. If the periodic snapshot
-is skipped it will be logged on INFO level.
-</Callout>
+An interval in seconds doesn't need a license. A CRON schedule does. Without a
+valid Memgraph Enterprise license, an instance with a CRON schedule takes
+snapshots on a fixed period read from the CRON expression instead. The period
+is one day divided by the number of times the seconds, minutes, and hours fields
+fire in a day, so Memgraph takes as many snapshots a day as the CRON schedule
+does, at even intervals. The day, month, and weekday fields are ignored, so a
+weekly or monthly schedule takes one snapshot a day. The first snapshot is due
+at the CRON schedule's next fire.
+
+For example, `0 */15 * * * *` gives a snapshot every 15 minutes,
+`0,30 45 * * * *` one every 30 minutes, and `0 0 12 * * *` one a day. Memgraph
+logs this error, with the period in seconds and the time the first snapshot is
+due:
+
+```plaintext copy=false
+Defining snapshot schedule via cron expressions is an enterprise feature. Check your license status by running SHOW LICENSE INFO. Until the license is valid, snapshots are taken every 900 seconds, starting at 2026-12-02T10:15:00.000000+0000.
+```
+
+If the license expires while Memgraph runs, Memgraph logs the same error and
+switches to the fixed period. Once the license is valid again, it returns to the
+CRON schedule. To keep your exact schedule, renew the license or set an interval
+in seconds. Setting a CRON schedule with `SET DATABASE SETTING` still needs a
+valid license.
+
+A CRON expression that never fires, such as one for February 30, has no
+period. Without a valid license, Memgraph takes no scheduled snapshots for it,
+and the error ends with `Scheduled snapshots are skipped until the license is
+valid.` instead of the period.
+
+Before Memgraph 3.15, an instance with a CRON schedule and no valid license
+didn't start, and a running instance kept taking CRON snapshots after its
+license expired.
+
+Memgraph skips a periodic snapshot if another snapshot is in progress or no new
+writes have been committed since the last snapshot, and logs the skip at the
+`INFO` level.
 
 ### Compatibility between versions
 
@@ -315,11 +359,14 @@ total snapshot creation time.
 
 To take full advantage of parallelization, it’s also important to set the
 `--storage-items-per-batch` flag appropriately. This value determines how the
-dataset is split into work units for threads. A good rule of thumb is: Total
-number of items (vertices + edges) ≈ 4 × number of threads ×
---storage-items-per-batch This ensures that each thread has enough batches to
-work on without idling, helping maximize CPU utilization during snapshot
-creation.
+dataset is split into work units for threads. A good rule of thumb is:
+
+```plaintext
+total number of items (nodes + relationships) ≈ 4 × number of threads × --storage-items-per-batch
+```
+
+This ensures that each thread has enough batches to work on without idling,
+helping maximize CPU utilization during snapshot creation.
 
 When using multi-threaded snapshot creation with the correct batch size, the
 disk will once again become the bottleneck. At that point, more threads will not
