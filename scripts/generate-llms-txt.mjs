@@ -5,7 +5,8 @@
  *
  * Outputs:
  *   public/llms.txt          index of every page, ordered by the _meta.ts files
- *   public/<route>.md        cleaned Markdown for each page in pages/
+ *   public/<route>.md        cleaned Markdown for each page in pages/, opening with
+ *                            a note that names the product and links the llms.txt indexes
  *
  * Runs from package.json postbuild, alongside next-sitemap.
  */
@@ -29,6 +30,17 @@ const OPTIONAL_PREFIXES = [
   // named after its own question-shaped title.
   '/coming-soon',
 ]
+
+// Products documented outside the database, by top-level route. Every other page
+// belongs to the database. The label opens each Markdown page so an agent that
+// lands on one page knows which product and query language it is reading about.
+const PRODUCTS = [
+  {
+    prefix: '/memgraph-zero',
+    label: 'Memgraph Zero documentation (zero-ETL graph queries over existing data with MemGQL, in GQL).',
+  },
+]
+const DEFAULT_PRODUCT = 'Memgraph database documentation (queried with Cypher).'
 
 const PAGE_EXTS = ['.mdx', '.md']
 const MAX_DESC = 160
@@ -257,7 +269,7 @@ function unwrapCards(text) {
   })
 }
 
-function mdxToMarkdown(raw, { title }) {
+function mdxToMarkdown(raw, { title, note }) {
   const { body } = splitFrontmatter(raw)
   const { masked, blocks } = protectCode(body)
 
@@ -285,10 +297,17 @@ function mdxToMarkdown(raw, { title }) {
     .replace(/\n{3,}/g, '\n\n')
     .trim()
 
-  out = restoreCode(out, blocks)
-
   // Every page should open with an H1; most MDX bodies already have one.
+  // Code is still masked here, so a `# comment` in a code block doesn't count.
   if (!/^#\s+/m.test(out) && title) out = `# ${title}\n\n${out}`
+  // The agent note goes right under the H1.
+  if (note) {
+    out = /^#\s+/m.test(out)
+      ? out.replace(/^#\s+.*$/m, (h1) => `${h1}\n\n${note}`)
+      : `${note}\n\n${out}`
+  }
+
+  out = restoreCode(out, blocks)
   return `${out}\n`
 }
 
@@ -365,13 +384,37 @@ function buildTree(dir, routePrefix) {
 
 let written = 0
 
+const within = (route, prefix) => route === prefix || route.startsWith(`${prefix}/`)
+
+/**
+ * The blockquote under each page's H1: the product, the closest section
+ * llms.txt (if the section has one) and the root llms.txt.
+ */
+function agentNote(route) {
+  const root = `[llms.txt](${SITE}/llms.txt)`
+  if (route === '/index') return `> ${DEFAULT_PRODUCT} Index of all pages: ${root}.`
+
+  const product =
+    PRODUCTS.find((p) => within(route, p.prefix))?.label ?? DEFAULT_PRODUCT
+  const section = indexRoutes
+    .filter((prefix) => within(route, prefix))
+    .sort((a, b) => b.length - a.length)[0]
+  const parts = [product]
+  if (section) {
+    parts.push(`Pages in this section: [${section.slice(1)}/llms.txt](${SITE}${section}/llms.txt).`)
+  }
+  parts.push(`Index of all docs: ${root}.`)
+  return `> ${parts.join(' ')}`
+}
+
 function emitMarkdown(nodes) {
   for (const node of nodes) {
     if (node.file) {
       const raw = fs.readFileSync(node.file, 'utf8')
       const target = path.join(PUBLIC, `${node.route.replace(/^\//, '')}.md`)
       fs.mkdirSync(path.dirname(target), { recursive: true })
-      fs.writeFileSync(target, mdxToMarkdown(raw, { title: node.title }))
+      const note = agentNote(node.route)
+      fs.writeFileSync(target, mdxToMarkdown(raw, { title: node.title, note }))
       written++
     }
     emitMarkdown(node.children)
@@ -432,8 +475,6 @@ function build() {
   const tree = buildTree(PAGES, '')
   const home = tree.find((n) => n.route === '/index')
   const sections = tree.filter((n) => n.route !== '/index')
-
-  emitMarkdown(tree)
 
   const lines = []
   lines.push('# Memgraph documentation')
@@ -536,6 +577,9 @@ function build() {
 
   fs.writeFileSync(path.join(PUBLIC, 'llms.txt'), `${lines.join('\n').trimEnd()}\n`)
 
+  // After the indexes, so each page can link the llms.txt of its section.
+  emitMarkdown(tree)
+
   const linkCount = lines.filter((l) => l.trimStart().startsWith('- [')).length
   console.log(`[llms.txt] public/llms.txt - ${linkCount} links`)
   console.log(`[llms.txt] wrote ${indexes} section indexes into public/`)
@@ -543,6 +587,8 @@ function build() {
 }
 
 let indexes = 0
+// Routes that got their own llms.txt, e.g. /querying.
+const indexRoutes = []
 
 /** Writes public/<route>/llms.txt listing every page under a section. */
 function writeIndex(route, title, body) {
@@ -559,6 +605,7 @@ function writeIndex(route, title, body) {
   fs.mkdirSync(path.dirname(target), { recursive: true })
   fs.writeFileSync(target, `${lines.join('\n')}\n`)
   indexes++
+  indexRoutes.push(route)
   return `${SITE}${route}/llms.txt`
 }
 
