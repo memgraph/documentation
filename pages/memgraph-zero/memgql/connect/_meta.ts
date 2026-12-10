@@ -14,4 +14,5 @@ export default {
   "pinot": "to Pinot",
   "redshift": "to Amazon Redshift",
   "snowflake": "to Snowflake",
+  "supabase": "to Supabase",
 }
