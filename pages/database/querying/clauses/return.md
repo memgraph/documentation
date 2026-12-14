@@ -216,8 +216,8 @@ Output:
 
 ## 11. Returning aggregated results
 
-The `RETURN` statement can be used with
-[`Aggregation`](/database/querying/functions#aggregation-functions) functions:
+You can use `RETURN` with [aggregation
+functions](/database/querying/functions#aggregation-functions):
 
 ```cypher
 MATCH (c:Country)
@@ -233,7 +233,7 @@ Output:
 +--------------------+
 ```
 
-Aggregations functions can be also used with `DISTINCT` operator, which will perform calculations only on unique values:
+Aggregation functions can also be used with the `DISTINCT` operator, which will perform calculations only on unique values:
 
 ```cypher
 MATCH ()-[:LIVING_IN]->(c)
