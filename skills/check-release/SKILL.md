@@ -141,7 +141,7 @@ In the release notes section on the release branch:
 - Every PR labeled `breaking` is under the Breaking changes heading, and only
   there.
 - Every `Docs needed` entry links the docs page for the change (a
-  root-relative link such as `/querying/text-search#create-text-index`). CI
+  root-relative link such as `/database/querying/text-search#create-text-index`). CI
   checks the page and section exist; this step checks the link is there.
 
 Fix each gap with `write-changelog-item`, one entry at a time.

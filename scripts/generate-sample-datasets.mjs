@@ -58,7 +58,7 @@ function cell(text) {
 function row(dataset) {
   const tutorial = TUTORIALS[dataset.slug]
   const description = cell(firstSentence(dataset.description)) +
-    (tutorial ? ` See the [tutorial](/querying/exploring-datasets/${tutorial}).` : '')
+    (tutorial ? ` See the [tutorial](/database/querying/exploring-datasets/${tutorial}).` : '')
   const nodes = dataset.counts.nodes.toLocaleString('en-US')
   const relationships = dataset.counts.relationships.toLocaleString('en-US')
   const file = dataset.formats?.cypherl?.url

@@ -227,7 +227,7 @@ for (const [route, file] of pages) {
         continue
       }
       if (!url.startsWith('/')) {
-        at('use a root-relative link such as /querying/text-search, not a relative one')
+        at('use a root-relative link such as /database/querying/text-search, not a relative one')
         continue
       }
       if (url.startsWith('/docs/')) {

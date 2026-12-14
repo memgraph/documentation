@@ -18,7 +18,7 @@ The short version, for everyone:
 - Every page has `title` and `description` frontmatter and one `#` heading
   that matches the title. Headings are in sentence case.
 - Internal links are root-relative, without `/docs` or `.mdx`:
-  `[text search](/querying/text-search)`. Link to the final page, not to an
+  `[text search](/database/querying/text-search)`. Link to the final page, not to an
   old address that redirects, and to a `#section` that exists.
 - Images go in `public/pages/` and are linked as `/pages/...`, with alt text.
 - Every code block has a language; `cypher` blocks run as written on the
