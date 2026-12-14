@@ -10,7 +10,7 @@ import ProductIcon, { type ProductKey } from "../home/ProductIcon";
 // button reads "Docs" and the menu marks "All products" as current. Styles:
 // .product-switcher* in styles/globals.css.
 
-type Product = {
+export type Product = {
   key: ProductKey;
   prefix: string;
   name: string;
@@ -18,7 +18,7 @@ type Product = {
   badge?: string;
 };
 
-const PRODUCTS: Product[] = [
+export const PRODUCTS: Product[] = [
   {
     key: "db",
     prefix: "/database",
@@ -40,6 +40,11 @@ const PRODUCTS: Product[] = [
   },
 ];
 
+// The product a page belongs to: the one whose folder it is in. The docs home (/) belongs
+// to none. The search box (components/algolia-search) uses it too.
+export const productOf = (pathname: string): Product | null =>
+  pathname === "/" ? null : PRODUCTS.find((p) => pathname.startsWith(p.prefix)) ?? PRODUCTS[0];
+
 // The docs home: the gradient Memgraph M in both themes (the brand keeps the gradient
 // M on dark backgrounds). Inside a product the button shows that product's icon tile.
 const MemgraphMark = () => <img className="product-switcher-mark" src="/docs/memgraph-logo-navigation.svg" alt="" />;
@@ -58,8 +63,7 @@ export const NewBadge = ({ children }: { children: string }) => <span className=
 
 export const MemgraphLogo = () => {
   const { pathname } = useRouter();
-  // The docs home is neutral; every other page belongs to the product whose folder it is in.
-  const current = pathname === "/" ? null : PRODUCTS.find((p) => pathname.startsWith(p.prefix)) ?? PRODUCTS[0];
+  const current = productOf(pathname);
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
 
