@@ -325,7 +325,7 @@ for (const dir of [PAGES, ...walk(PAGES).map(path.dirname)].filter((d, i, a) => 
 
 // ---------------------------------------------------------------- release notes
 
-const NOTES = path.join(PAGES, 'release-notes.mdx')
+const NOTES = path.join(PAGES, 'database', 'release-notes.mdx')
 if (fs.existsSync(NOTES)) {
   const lines = text.get(NOTES).split('\n')
   const seen = new Map()

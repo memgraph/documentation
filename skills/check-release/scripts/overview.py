@@ -120,11 +120,11 @@ merged = {n for n, p in prs.items() if p['status'] == 'merged'}
 has = lambda n, label: label in prs[n]['labels']
 
 # Release notes section on the release branch
-raw = gh('api', f'repos/{DOCS}/contents/pages/release-notes.mdx?ref={branch}',
+raw = gh('api', f'repos/{DOCS}/contents/pages/database/release-notes.mdx?ref={branch}',
          '-H', 'Accept: application/vnd.github.raw', json_out=False)
 heading = f'### Memgraph v{full}'
 if heading not in raw:
-    sys.exit(f'No "{heading}" section in pages/release-notes.mdx on {branch}')
+    sys.exit(f'No "{heading}" section in pages/database/release-notes.mdx on {branch}')
 section = raw[raw.index(heading):]
 nxt = re.search(r'\n### ', section[len(heading):])
 section = section[:len(heading) + nxt.start()] if nxt else section

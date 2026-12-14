@@ -24,11 +24,12 @@ type Product = {
 const PRODUCTS: Product[] = [
   {
     key: "memgraph",
-    prefix: "/",
-    href: "/memgraph",
+    prefix: "/database",
+    href: "/database",
     icon: "/docs/memgraph-logo-navigation.svg",
-    alt: "Memgraph logo",
+    alt: "Memgraph Database logo",
     label: "Memgraph",
+    bold: "Database",
     description: "The graph database for AI context and analytics",
   },
   {
@@ -61,6 +62,7 @@ const HOME: Product = {
   href: "/",
   alt: "Memgraph logo",
   label: "Docs",
+  bold: undefined,
   description: "",
 };
 
@@ -82,11 +84,11 @@ const Logo = ({ product, height }: { product: Product; height: number }) => (
 
 export const MemgraphLogo = () => {
   const { pathname } = useRouter();
-  // The docs home is neutral; Memgraph is every other page outside Zero and Lore.
+  // The docs home is neutral; every other page belongs to the product whose folder it is in.
   const current =
     pathname === "/"
       ? HOME
-      : PRODUCTS.find((p) => p.prefix !== "/" && pathname.startsWith(p.prefix)) ?? PRODUCTS[0];
+      : PRODUCTS.find((p) => pathname.startsWith(p.prefix)) ?? PRODUCTS[0];
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
 
