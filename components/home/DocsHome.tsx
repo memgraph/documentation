@@ -74,28 +74,6 @@ const PRODUCTS: Product[] = [
   },
 ];
 
-const NEWS: { title: string; text: string; link: string; href: string; icon?: ProductKey }[] = [
-  {
-    icon: "lore",
-    title: "Memgraph Lore is here",
-    text: "The graph intelligence workspace. Install it, connect your data and ask your first question in minutes.",
-    link: "Get started with Lore",
-    href: "/memgraph-lore/get-started",
-  },
-  {
-    title: "Connect your AI assistant",
-    text: "Search the docs from Claude, Cursor or VS Code with the Memgraph docs MCP server. No API key needed.",
-    link: "Set up the MCP server",
-    href: "/database/getting-started/coding-with-ai/docs-mcp",
-  },
-  {
-    title: "Release notes",
-    text: "See what changed in the latest Memgraph, Zero and Lore releases.",
-    link: "Read release notes",
-    href: "/database/release-notes",
-  },
-];
-
 const TOOLS = [
   { title: "Memgraph Lab", href: "/database/memgraph-lab" },
   { title: "Memgraph Agent", href: "/database/memgraph-agent" },
@@ -114,7 +92,7 @@ const GRADIENT_TEXT =
 const ArrowLink = ({ children }: { children: string }) => (
   <span className={`arrow-link text-base font-semibold leading-6 ${GRADIENT_TEXT}`}>
     {children}
-    <span className="ml-2 inline-block transition-transform duration-150 group-hover:translate-x-[2px]">→</span>
+    <span className="ml-2 transition-[margin] duration-150 group-hover:ml-[10px]">→</span>
   </span>
 );
 
@@ -208,29 +186,6 @@ export default function DocsHome() {
                 <ArrowLink>{p.explore}</ArrowLink>
               </NextLink>
             </div>
-          ))}
-        </div>
-
-        {/* What's new */}
-        <div className="mt-16">
-          <Heading>What's new</Heading>
-        </div>
-        <div className="mt-6 grid gap-4 md:grid-cols-3">
-          {NEWS.map((n) => (
-            <NextLink
-              key={n.title}
-              href={n.href}
-              className="news-card group flex min-h-[259px] flex-col gap-3 rounded-lg border border-[#E6E6E6] bg-[#F9F9F9] p-6 transition-colors hover:border-[#231F20] hover:bg-[#231F20] dark:border-[#4A4445] dark:bg-[#3A3536] dark:hover:border-[#231F20] dark:hover:bg-[#231F20]"
-            >
-              {n.icon && <ProductIcon product={n.icon} />}
-              <span className="text-lg font-semibold leading-[26px] text-[#231F20] group-hover:text-[#F9F9F9] dark:text-[#F9F9F9]">
-                {n.title}
-              </span>
-              <span className="text-base leading-6 text-[#646265] group-hover:text-[#BAB8BB] dark:text-[#BAB8BB]">{n.text}</span>
-              <span className="mt-auto">
-                <ArrowLink>{n.link}</ArrowLink>
-              </span>
-            </NextLink>
           ))}
         </div>
 
