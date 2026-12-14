@@ -25,6 +25,11 @@ export default withNextra({
         permanent: true
       },
       {
+        source: '/preview',
+        destination: '/memgraph-zero',
+        permanent: true
+      },
+      {
         source: '/preview/:path*',
         destination: '/memgraph-zero/:path*',
         permanent: true
@@ -3610,6 +3615,11 @@ export default withNextra({
         permanent: true
       },
       {
+        source: '/clustering',
+        destination: '/database/database-management/clustering',
+        permanent: true
+      },
+      {
         source: '/clustering/:path*',
         destination: '/database/database-management/clustering/:path*',
         permanent: true
@@ -3617,6 +3627,11 @@ export default withNextra({
       {
         source: '/data-streams.md',
         destination: '/database/data-migration/data-streams.md',
+        permanent: true
+      },
+      {
+        source: '/data-streams',
+        destination: '/database/data-migration/data-streams',
         permanent: true
       },
       {
@@ -3637,6 +3652,11 @@ export default withNextra({
         permanent: true
       },
       {
+        source: '/advanced-algorithms',
+        destination: '/database/advanced-algorithms',
+        permanent: true
+      },
+      {
         source: '/advanced-algorithms/:path*',
         destination: '/database/advanced-algorithms/:path*',
         permanent: true
@@ -3647,6 +3667,11 @@ export default withNextra({
         permanent: true
       },
       {
+        source: '/ai-ecosystem',
+        destination: '/database/ai-ecosystem',
+        permanent: true
+      },
+      {
         source: '/ai-ecosystem/:path*',
         destination: '/database/ai-ecosystem/:path*',
         permanent: true
@@ -3654,6 +3679,11 @@ export default withNextra({
       {
         source: '/client-libraries.md',
         destination: '/database/client-libraries.md',
+        permanent: true
+      },
+      {
+        source: '/client-libraries',
+        destination: '/database/client-libraries',
         permanent: true
       },
       {
@@ -3677,6 +3707,11 @@ export default withNextra({
         permanent: true
       },
       {
+        source: '/custom-query-modules',
+        destination: '/database/custom-query-modules',
+        permanent: true
+      },
+      {
         source: '/custom-query-modules/:path*',
         destination: '/database/custom-query-modules/:path*',
         permanent: true
@@ -3684,6 +3719,11 @@ export default withNextra({
       {
         source: '/data-migration.md',
         destination: '/database/data-migration.md',
+        permanent: true
+      },
+      {
+        source: '/data-migration',
+        destination: '/database/data-migration',
         permanent: true
       },
       {
@@ -3697,6 +3737,11 @@ export default withNextra({
         permanent: true
       },
       {
+        source: '/data-modeling',
+        destination: '/database/data-modeling',
+        permanent: true
+      },
+      {
         source: '/data-modeling/:path*',
         destination: '/database/data-modeling/:path*',
         permanent: true
@@ -3704,6 +3749,11 @@ export default withNextra({
       {
         source: '/database-management.md',
         destination: '/database/database-management.md',
+        permanent: true
+      },
+      {
+        source: '/database-management',
+        destination: '/database/database-management',
         permanent: true
       },
       {
@@ -3717,6 +3767,11 @@ export default withNextra({
         permanent: true
       },
       {
+        source: '/deployment',
+        destination: '/database/deployment',
+        permanent: true
+      },
+      {
         source: '/deployment/:path*',
         destination: '/database/deployment/:path*',
         permanent: true
@@ -3724,6 +3779,11 @@ export default withNextra({
       {
         source: '/fundamentals.md',
         destination: '/database/fundamentals.md',
+        permanent: true
+      },
+      {
+        source: '/fundamentals',
+        destination: '/database/fundamentals',
         permanent: true
       },
       {
@@ -3737,6 +3797,11 @@ export default withNextra({
         permanent: true
       },
       {
+        source: '/getting-started',
+        destination: '/database/getting-started',
+        permanent: true
+      },
+      {
         source: '/getting-started/:path*',
         destination: '/database/getting-started/:path*',
         permanent: true
@@ -3744,6 +3809,11 @@ export default withNextra({
       {
         source: '/help-center.md',
         destination: '/database/help-center.md',
+        permanent: true
+      },
+      {
+        source: '/help-center',
+        destination: '/database/help-center',
         permanent: true
       },
       {
@@ -3767,6 +3837,11 @@ export default withNextra({
         permanent: true
       },
       {
+        source: '/memgraph-lab',
+        destination: '/database/memgraph-lab',
+        permanent: true
+      },
+      {
         source: '/memgraph-lab/:path*',
         destination: '/database/memgraph-lab/:path*',
         permanent: true
@@ -3774,6 +3849,11 @@ export default withNextra({
       {
         source: '/querying.md',
         destination: '/database/querying.md',
+        permanent: true
+      },
+      {
+        source: '/querying',
+        destination: '/database/querying',
         permanent: true
       },
       {
