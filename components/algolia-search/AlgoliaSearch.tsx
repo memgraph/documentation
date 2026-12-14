@@ -189,7 +189,9 @@ function Footer({ query, showAskAI }: { query: string; showAskAI: boolean }) {
   );
 }
 
-export default function AlgoliaSearch({ className }: { className?: string }) {
+// `hero`: the big search box on the docs home (components/home/DocsHome.tsx), styled as
+// in the Figma design. The docs home has only that one, so the navbar search hides there.
+export default function AlgoliaSearch({ className, hero = false }: { className?: string; hero?: boolean }) {
   const router = useRouter();
   const { setMenu } = useMenu();
   const inputRef = useRef<HTMLInputElement>(null);
@@ -268,6 +270,8 @@ export default function AlgoliaSearch({ className }: { className?: string }) {
   );
 
   if (!SEARCH_KEY) return null;
+  // The docs home shows the hero search instead of the navbar one.
+  if (!hero && router.pathname === "/") return null;
 
   return (
     <Combobox onChange={handleSelect}>
@@ -284,9 +288,16 @@ export default function AlgoliaSearch({ className }: { className?: string }) {
             setKapaReady(typeof window.Kapa?.open === "function");
           }}
           onBlur={() => setFocused(false)}
-          placeholder="Search documentation…"
+          placeholder={hero ? "Search the docs, or ask a question" : "Search documentation…"}
           className={({ focus }) =>
-            cn(
+            hero
+              ? cn(
+                  "algolia-search-input h-[52px] w-full rounded-lg border bg-white pl-5 pr-14 text-base leading-6 text-[#231F20] shadow-[0_4px_16px_rgba(0,0,0,0.06)] outline-none transition-colors",
+                  "border-[#E6E6E6] hover:border-[#B8B2B3] placeholder:text-[#646265]",
+                  "dark:border-[#4A4445] dark:bg-[#2B2627] dark:text-[#F9F9F9] dark:hover:border-[#6B6566] dark:placeholder:text-[#BAB8BB]",
+                  "[&::-webkit-search-cancel-button]:appearance-none"
+                )
+              : cn(
               "_rounded-lg _px-3 _py-2 _transition-colors",
               "_w-full md:_w-64",
               "_text-base _leading-tight md:_text-sm",
@@ -299,7 +310,12 @@ export default function AlgoliaSearch({ className }: { className?: string }) {
             )
           }
         />
-        {isMac !== null && !focused && (
+        {hero && isMac !== null && !focused && (
+          <kbd className="pointer-events-none absolute right-[14px] flex h-5 items-center rounded-sm bg-[#F9F9F9] pl-[7px] pr-[6px] font-mono text-[10px] leading-[15px] text-[#646265] dark:bg-[#3A3536] dark:text-[#BAB8BB] max-sm:hidden">
+            {isMac ? "⌘ K" : "CTRL K"}
+          </kbd>
+        )}
+        {!hero && isMac !== null && !focused && (
           <kbd className="_absolute _my-1.5 _select-none ltr:_right-1.5 rtl:_left-1.5 _h-5 _rounded _bg-white _px-1.5 _font-mono _text-[11px] _font-medium _text-gray-500 _border dark:_border-gray-100/20 dark:_bg-black/50 contrast-more:_border-current contrast-more:_text-current contrast-more:dark:_border-current _items-center _gap-1 _flex max-sm:_hidden">
             {isMac ? (
               <>
@@ -313,7 +329,7 @@ export default function AlgoliaSearch({ className }: { className?: string }) {
       </div>
       <ComboboxOptions
         transition
-        anchor={{ to: "top end", gap: 10, padding: 16 }}
+        anchor={hero ? { to: "bottom", gap: 8, padding: 16 } : { to: "top end", gap: 10, padding: 16 }}
         className={({ open }) =>
           cn(
             "nextra-search-results algolia-search-panel nextra-scrollbar max-md:_h-full",
@@ -325,7 +341,7 @@ export default function AlgoliaSearch({ className }: { className?: string }) {
             open ? "_opacity-100" : "_opacity-0",
             // Messages ("No results found.") take their natural height; results scroll.
             results.length ? "md:!_max-h-[min(calc(100vh-5rem),400px)]" : "",
-            "_w-full md:_w-[576px]",
+            hero ? "w-[560px] max-w-[calc(100vw-2rem)]" : "_w-full md:_w-[576px]",
             "empty:_invisible"
           )
         }
