@@ -3,6 +3,8 @@ title: Enterprise license
 description: Provide a Memgraph Enterprise license key, check which key Memgraph uses, and manage the license memory limit and expiry.
 ---
 
+import { Callout } from 'nextra/components'
+
 # Enterprise license
 
 A Memgraph Enterprise license key turns on the features listed in [Enterprise
@@ -74,9 +76,9 @@ SET DATABASE SETTING 'enterprise.license' TO 'YOUR_LICENSE_KEY';
 Memgraph validates a key set with `SET DATABASE SETTING` immediately:
 - A **malformed or undecodable** key fails with an error, and the setting doesn't change.
 - An **already-expired** key fails with an error, and the setting doesn't change.
-- An **organization name mismatch** isn't checked when you set the key. Memgraph
-  catches it at the next revalidation, logs a warning and turns Enterprise
-  features off if no other source has a valid license.
+- An **organization name mismatch** doesn't reject the write. Memgraph logs an
+  error and turns Enterprise features off if no other source has a valid
+  license.
 
 To check the values you set, run:
 
@@ -119,9 +121,37 @@ To check how close you are to the limit, run `SHOW STORAGE INFO;` and compare
 
 ## License key expiry
 
-When the license key expires, Memgraph turns Enterprise features off and keeps
-your data. You can still add data, but Enterprise features stop working; for
-example, you can't create new databases.
+When the license expires, Enterprise features stop working, but your data stays
+intact. You can still add data to the default `memgraph` database, but you
+can't create new databases, and other databases become
+[read-only](/database/database-management/multi-tenancy#databases-without-a-valid-license).
+Snapshots follow a fixed period read from the CRON expression until the
+license is valid again.
+
+<Callout type="warning">
+**Breaking change in Memgraph 3.15**: without a valid license, writes and schema
+changes on a database other than `memgraph` are refused, including through the
+driver's `database` field or the user's main database. Before Memgraph 3.15,
+they succeeded. Write to the `memgraph` database, or renew the license.
+</Callout>
+
+Memgraph logs these license events:
+
+- **License about to expire:** while the active license is within 30 days of
+  its expiry date, a warning once a day with that date.
+- **No valid license:** when the active license is lost or a license you
+  provided is rejected, an error with the reason, such as an expired license or
+  an organization name that doesn't match the key.
+- **Incomplete license:** when a license key or organization name is set
+  without the other, a warning.
+- **Source ignored:** when a valid license is active but another source is
+  rejected, a warning with that source and the reason.
+
+Memgraph logs the last three once each time the license state changes. When no
+license is valid, the `status` column of
+[`SHOW LICENSE INFO`](/database/database-management/server-stats#license-information)
+gives the same reasons. Before Memgraph 3.15, Memgraph logged rejected licenses
+as warnings, every time it rechecked the license.
 
 To renew an expired license, set the new key with `SET DATABASE SETTING` as
 shown in [Provide the license](#provide-the-license). The change applies
@@ -129,8 +159,11 @@ immediately, without a restart.
 
 If Memgraph also gets the license from a CLI flag or an environment variable,
 update that source too, so Memgraph uses the new key after the next restart.
-For a Kubernetes high availability cluster, see [Rotate the
-license](/database/database-management/clustering/high-availability/setup-ha-cluster-k8s#rotate-the-license).
+On Kubernetes, see [Rotate the
+license](/database/deployment/environments/kubernetes/ha-helm-chart#rotate-the-license)
+for the HA Helm chart or [Update the
+license](/database/deployment/environments/kubernetes/operator#update-the-license) for
+the Kubernetes operator.
 
 ## Switch between Community and Enterprise
 

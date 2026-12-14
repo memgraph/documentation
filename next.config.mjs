@@ -3374,6 +3374,16 @@ export default withNextra({
         permanent: true
       },
       {
+        source: '/database/database-management/enabling-memgraph-enterprise',
+        destination: '/database/database-management/enterprise-license',
+        permanent: true
+      },
+      {
+        source: '/database/database-management/enabling-memgraph-enterprise.md',
+        destination: '/database/database-management/enterprise-license.md',
+        permanent: true
+      },
+      {
         source: '/database-management/enabling-memgraph-enterprise',
         destination: '/database/database-management/enterprise-license',
         permanent: true
