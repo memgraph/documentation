@@ -79,6 +79,14 @@ export const MemgraphLogo = () => {
   }, [open]);
   useEffect(() => setOpen(false), [pathname]);
 
+  // Tells globals.css which product this page is in, so the phone menu lists
+  // only that product's pages, like the desktop sidebar.
+  useEffect(() => {
+    const root = document.documentElement;
+    if (current) root.dataset.product = current.key;
+    else delete root.dataset.product;
+  }, [current]);
+
   return (
     <div ref={ref} className="product-switcher">
       <button
