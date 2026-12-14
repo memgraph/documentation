@@ -4,10 +4,15 @@ import { useRouter } from "next/router";
 import { useMenu } from "nextra-theme-docs";
 import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
+import { PRODUCTS, productOf, type Product } from "../icons/MemgraphLogo";
 
 // Search box for the docs, on Algolia DocSearch's index of these docs (the same index
 // Memgraph Lab searches). Results drop down under the input, like Nextra's own search,
 // whose markup and classes this copies so it looks the same.
+//
+// On a product's pages it searches that product only, with a button to search all
+// products. The crawler stores each record's product ("db", "zero", "lore", the keys of
+// PRODUCTS in components/icons/MemgraphLogo.tsx) as a filter-only attribute.
 //
 // The search-only key is public by design: it can only read the index.
 const APP_ID = "N801ZM9TWC";
@@ -30,8 +35,9 @@ type Hit = {
   content?: string | null;
   _highlightResult?: { hierarchy?: Record<string, { value: string }> };
   _snippetResult?: { content?: { value: string } };
+  product?: string;
 };
-type Result = { id: string; page: string; route: string; title: string; excerpt?: string };
+type Result = { id: string; page: string; product?: Product; route: string; title: string; excerpt?: string };
 // The "Ask AI about …" option: hands the query to the Kapa chat widget loaded in
 // pages/_document.js.
 type AskAI = { askAI: string };
@@ -94,6 +100,7 @@ function toResult(hit: Hit): Result {
     // Grouped by page title (lvl1): the crawler sets lvl0 to "Documentation" everywhere.
     // A few pages have no title in the index; name those after their URL.
     page: hit.hierarchy.lvl1 ? decode(hit.hierarchy.lvl1) : titleFromUrl(hit.url),
+    product: PRODUCTS.find((p) => p.key === hit.product),
     route: toRoute(hit.url),
     title,
     excerpt,
@@ -101,21 +108,23 @@ function toResult(hit: Hit): Result {
 }
 
 // Pages in the order Algolia ranked their best hit, at most MAX_PER_PAGE results each,
-// one result per URL.
+// one result per URL. Products can share a page title ("Overview"), so group by both.
+const groupKey = (r: Result) => `${r.product?.key}\u0000${r.page}`;
 function groupByPage(hits: Hit[]): Result[] {
   const pages = new Map<string, Result[]>();
   const seen = new Set<string>();
   for (const r of hits.map(toResult)) {
     if (seen.has(r.route)) continue;
     seen.add(r.route);
-    const list = pages.get(r.page) ?? [];
+    const list = pages.get(groupKey(r)) ?? [];
     if (list.length < MAX_PER_PAGE) list.push(r);
-    pages.set(r.page, list);
+    pages.set(groupKey(r), list);
   }
   return Array.from(pages.values()).flat();
 }
 
-async function searchAlgolia(text: string, signal: AbortSignal): Promise<Result[]> {
+// `product`: search only that product's pages; null searches all of them.
+async function searchAlgolia(text: string, product: Product | null, signal: AbortSignal): Promise<Result[]> {
   const res = await fetch(ENDPOINT, {
     method: "POST",
     signal,
@@ -124,11 +133,12 @@ async function searchAlgolia(text: string, signal: AbortSignal): Promise<Result[
       query: toQuery(text),
       hitsPerPage: 20,
       facetFilters: ["language:en"],
+      ...(product && { filters: `product:${product.key}` }),
       // Rank by the first attribute that matches, not by the one where the words are
       // closest. Otherwise body text with "vector" in its page title outranks the
       // "Create vector index" heading.
       attributeCriteriaComputedByMinProximity: false,
-      attributesToRetrieve: ["hierarchy", "url", "type", "content"],
+      attributesToRetrieve: ["hierarchy", "url", "type", "content", "product"],
       attributesToHighlight: ["hierarchy.lvl1", "hierarchy.lvl2", "hierarchy.lvl3", "hierarchy.lvl4", "hierarchy.lvl5", "hierarchy.lvl6"],
       attributesToSnippet: ["content:24"],
       snippetEllipsisText: "…",
@@ -169,6 +179,20 @@ function Message({ children, tone = "gray" }: { children: ReactNode; tone?: "gra
   );
 }
 
+// The top row on a product's pages: which product the results come from, and a button to
+// widen the search to all products or narrow it back. A plain button, not a result, so
+// choosing it keeps the panel open; mousedown keeps the focus in the input.
+function ScopeBar({ product, all, onToggle }: { product: Product; all: boolean; onToggle: () => void }) {
+  return (
+    <div className="algolia-search-scope">
+      <span>{all ? "All products" : product.name}</span>
+      <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={onToggle}>
+        {all ? `Search only ${product.name}` : "Search all products"}
+      </button>
+    </div>
+  );
+}
+
 // The DocSearch plan requires the Algolia logo, linked to algolia.com, in the results panel.
 // The bottom row, pinned to the bottom of the panel: "Ask AI about …" (when the Kapa
 // widget has loaded) and the Algolia logo. Styled in styles/globals.css
@@ -203,6 +227,11 @@ export default function AlgoliaSearch({ className, hero = false }: { className?:
   const [isMac, setIsMac] = useState<boolean | null>(null);
   // The Kapa widget loads after the page; check for it when the box is focused.
   const [kapaReady, setKapaReady] = useState(false);
+  // The product of this page, searched unless the reader chose all products.
+  const product = productOf(router.pathname);
+  const [allProducts, setAllProducts] = useState(false);
+  const scope = allProducts ? null : product;
+  useEffect(() => setAllProducts(false), [router.pathname]);
 
   // "/" and Cmd/Ctrl+K focus the box, as in Nextra's search.
   useEffect(() => {
@@ -233,7 +262,7 @@ export default function AlgoliaSearch({ className, hero = false }: { className?:
     const controller = new AbortController();
     setLoading(true);
     const timer = setTimeout(() => {
-      searchAlgolia(text, controller.signal)
+      searchAlgolia(text, scope, controller.signal)
         .then((r) => {
           setResults(r);
           setError(false);
@@ -249,7 +278,7 @@ export default function AlgoliaSearch({ className, hero = false }: { className?:
       clearTimeout(timer);
       controller.abort();
     };
-  }, [value]);
+  }, [value, scope]);
 
   const handleSelect = useCallback(
     async (selection: Selection | null) => {
@@ -346,6 +375,9 @@ export default function AlgoliaSearch({ className, hero = false }: { className?:
           )
         }
       >
+        {value.trim() && product && (
+          <ScopeBar product={product} all={allProducts} onToggle={() => setAllProducts((a) => !a)} />
+        )}
         {value.trim() &&
           (error ? (
             <Message tone="red">Search isn't available right now. Try again in a moment.</Message>
@@ -354,8 +386,10 @@ export default function AlgoliaSearch({ className, hero = false }: { className?:
           ) : results.length ? (
             results.map((r, i) => (
               <Fragment key={r.id}>
-                {(i === 0 || results[i - 1].page !== r.page) && (
+                {(i === 0 || groupKey(results[i - 1]) !== groupKey(r)) && (
                   <div className="_mx-2.5 _mb-2 [&:not(:first-child)]:_mt-6 _select-none _border-b _border-black/10 _px-2.5 _pb-1.5 _text-xs _font-semibold _uppercase _text-gray-500 dark:_border-white/20 dark:_text-gray-300 contrast-more:_border-gray-600 contrast-more:_text-gray-900 contrast-more:dark:_border-gray-50 contrast-more:dark:_text-gray-50">
+                    {/* Searching every product: say which one each page is about. */}
+                    {!scope && r.product && <span className="algolia-search-product">{r.product.name} › </span>}
                     {r.page}
                   </div>
                 )}
@@ -385,7 +419,7 @@ export default function AlgoliaSearch({ className, hero = false }: { className?:
               </Fragment>
             ))
           ) : (
-            <Message>No results found.</Message>
+            <Message>{scope ? `No results in ${scope.name}.` : "No results found."}</Message>
           ))}
         {value.trim() && <Footer query={value.trim()} showAskAI={kapaReady} />}
       </ComboboxOptions>
