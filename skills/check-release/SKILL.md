@@ -176,6 +176,11 @@ gh pr list --repo memgraph/documentation --state all --search "milestone:<versio
   A docs PR can cover several product PRs, and one of them may move to a
   later release. Its content then documents a feature that doesn't ship:
   move that part to a new docs PR in the next release's docs milestone.
+- Every open docs PR that names a product PR in this milestone targets
+  `release/<version>` and is in the docs milestone, whatever base or
+  milestone it was opened with. The script finds them with a search of all
+  open docs PRs and lists the others as `docs_prs_to_move`; move each one
+  (see [Move a docs PR to another release](#move-a-docs-pr-to-another-release)).
 - Open docs PRs still block the release.
 
 ### 5. Docs milestone
@@ -327,7 +332,8 @@ report:
   them).
 - **Docs PRs:** `Docs needed` PRs with no docs PR (with the author's
   `@handle`), open docs PRs, and docs PRs that name a product PR not merged
-  in this milestone (with that PR's milestone).
+  in this milestone (with that PR's milestone), and docs PRs to move to
+  this release (`docs_prs_to_move`).
 - **Docs milestone:** PRs added to it, PRs in it with the wrong base.
 - **Noticed problems:** items found, and the noticed-fixes PR (or that it
   hasn't been opened yet).
@@ -336,6 +342,33 @@ report:
 
 Link the release PR so the user can see the updated overview. If every
 section is empty, say the release is ready.
+
+## Move a docs PR to another release
+
+A docs PR belongs with its product PR: when the product PR moves to another
+Memgraph milestone, or the docs PR was opened on the wrong base or
+milestone, move the docs PR too. Ask the user first, and the PR's author
+when it's someone else's branch.
+
+1. **Replay only its own commits** onto the new branch. A branch cut from
+   another release branch (or from `main`) carries that branch's commits,
+   and a release branch is squash-merged, so changing the base alone pulls
+   them in:
+
+   ```bash
+   git fetch origin
+   git rebase --onto origin/release/<new_version> <old_base_commit> <docs_branch>
+   git push --force-with-lease=<docs_branch>:<old_head> origin <docs_branch>
+   ```
+
+   `<old_base_commit>` is where the docs PR's own commits start
+   (`git merge-base origin/<old_base> <docs_branch>`).
+2. **Change the base and the milestone:**
+   `gh pr edit <N> --repo memgraph/documentation --base release/<new_version> --milestone <new_version>`.
+3. **Update the product PR's "Documentation PR link"** in its documentation
+   checklist comment, so it names the docs PR in the new release (and not an
+   older one it replaced).
+4. **Comment on the docs PR** for its author: where it moved and why.
 
 ## Release day
 
