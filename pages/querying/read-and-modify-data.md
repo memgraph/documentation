@@ -261,8 +261,8 @@ LIMIT](/querying/clauses/with#4-standalone-order-by-skip-and-limit).
 
 ### Aggregating
 
-Cypher has functions for aggregating data. Memgraph currently supports the
-following aggregating functions.
+Cypher has functions for aggregating data. Memgraph supports the following
+aggregating functions.
 
 - `avg`, for calculating the average value.
 - `sum`, for calculating the sum of numeric values.
