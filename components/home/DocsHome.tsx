@@ -1,50 +1,39 @@
+import { DM_Mono } from "next/font/google";
 import NextLink from "next/link";
-import type { ReactNode } from "react";
+import AlgoliaSearch from "../algolia-search/AlgoliaSearch";
+import { NewBadge } from "../icons/MemgraphLogo";
+import ProductIcon, { type ProductKey } from "./ProductIcon";
 
-// Product tabs preview: the docs home at /docs. One hero, one card per product,
-// the tools around the database, and where to get help.
+// Product tabs preview: the docs home at /docs, as designed in Figma ("Web 2026",
+// 07 · Docs homepage): hero with search, one card per product, what's new, tools and
+// where to get help. Colors not in Tailwind's palette are the brand tokens from
+// styles/globals.css; hover styles follow the design's "Hover states" frames.
+
+const dmMono = DM_Mono({ subsets: ["latin"], weight: "400" });
 
 type Product = {
+  key: ProductKey;
   name: string;
   href: string;
-  logo: ReactNode;
-  tagline: string;
+  explore: string;
+  text: string;
   audience: string;
-  glow: string;
   badge?: string;
+  border: string;
+  accent: string;
   links: { title: string; href: string }[];
-};
-
-// Zero and Lore brand lockup: the dark icon (both brands use it at 32 px and
-// below, on any background), then "Memgraph" Regular and the product name Bold.
-const ProductLogo = ({ name }: { name: "zero" | "lore" }) => {
-  const product = name === "zero" ? "Zero" : "Lore";
-  return (
-    <span className="flex items-center gap-2">
-      <img className="h-7 w-auto" src={`/docs/product-logos/${name}-icon.svg`} alt={`Memgraph ${product} logo`} />
-      <span className="product-logo-label text-lg">
-        Memgraph <b className="font-bold">{product}</b>
-      </span>
-    </span>
-  );
 };
 
 const PRODUCTS: Product[] = [
   {
-    name: "Memgraph Database",
+    key: "db",
+    name: "Memgraph DB",
     href: "/database",
-    logo: (
-      <span className="flex items-center gap-2">
-        <img className="h-7 w-auto" src="/docs/memgraph-logo-navigation.svg" alt="Memgraph Database logo" />
-        <span className="product-logo-label text-lg">
-          Memgraph <b className="font-bold">Database</b>
-        </span>
-      </span>
-    ),
-    tagline:
-      "The in-memory graph database that powers real-time AI context: GraphRAG, AI memory, agents and graph analytics.",
-    audience: "Developers and operators",
-    glow: "from-[#FFC500] via-[#FB6E00] to-[#720096]",
+    explore: "Explore Memgraph docs",
+    text: "The in-memory graph database for real-time AI: GraphRAG, AI memory, agents and graph analytics.",
+    audience: "For developers and operators",
+    border: "border-[#FFC500]",
+    accent: "linear-gradient(90deg, #FFC500 0%, #DD2222 50.5%, #8C0082 100%)",
     links: [
       { title: "Quick start", href: "/database/getting-started" },
       { title: "Import your data", href: "/database/data-migration" },
@@ -52,187 +41,223 @@ const PRODUCTS: Product[] = [
     ],
   },
   {
+    key: "zero",
     name: "Memgraph Zero",
     href: "/memgraph-zero",
-    logo: <ProductLogo name="zero" />,
-    tagline:
-      "Query data where it lives. Run graph queries over PostgreSQL, ClickHouse, Snowflake and data lakes, without moving the data.",
-    audience: "Data and platform engineers",
-    glow: "from-[#DD2222] to-[#8C0082] dark:from-[#F0383B] dark:to-[#C21AA8]",
+    explore: "Explore Zero docs",
+    text: "Query data where it lives. Run graph queries over PostgreSQL, ClickHouse, Snowflake and data lakes, without moving it.",
+    audience: "For data and platform engineers",
+    border: "border-[#FF0097]",
+    accent: "linear-gradient(90deg, #FF0097 0%, #DD2222 50%, #8C0082 100%)",
     links: [
       { title: "Quick start", href: "/memgraph-zero/memgql/quick-start" },
       { title: "Connect your data", href: "/memgraph-zero/memgql/connect" },
-      { title: "Give AI agents access to your data", href: "/memgraph-zero/memgql/use-cases/agentic" },
+      { title: "Give AI agents access", href: "/memgraph-zero/memgql/use-cases/agentic" },
     ],
   },
   {
+    key: "lore",
     name: "Memgraph Lore",
     href: "/memgraph-lore",
-    logo: <ProductLogo name="lore" />,
-    tagline:
-      "Graph intelligence workspace. Domain experts ask questions, follow the evidence, turn findings into reports.",
-    audience: "Business analysts",
-    glow: "from-[#DD2222] to-[#8C0082] dark:from-[#F0383B] dark:to-[#C21AA8]",
+    explore: "Explore Lore docs",
+    text: "The graph intelligence workspace. Ask questions in plain language, follow the evidence and turn findings into reports.",
+    audience: "For analysts and investigators",
     badge: "New",
+    border: "border-[#C84B0F]",
+    accent: "#C84B0F",
+    // The Lore pages as they are on main (Lore docs, #1984).
     links: [
-      { title: "Quick start", href: "/memgraph-lore/install" },
-      { title: "Connect your data", href: "/memgraph-lore/install" },
-      { title: "Ask questions and build reports", href: "/memgraph-lore" },
+      { title: "Install Lore", href: "/memgraph-lore/get-started" },
+      { title: "Connect your data", href: "/memgraph-lore/connect" },
+      { title: "Ask your first question", href: "/memgraph-lore/ask-questions" },
     ],
+  },
+];
+
+const NEWS: { title: string; text: string; link: string; href: string; icon?: ProductKey }[] = [
+  {
+    icon: "lore",
+    title: "Memgraph Lore is here",
+    text: "The graph intelligence workspace. Install it, connect your data and ask your first question in minutes.",
+    link: "Get started with Lore",
+    href: "/memgraph-lore/get-started",
+  },
+  {
+    title: "Connect your AI assistant",
+    text: "Search the docs from Claude, Cursor or VS Code with the Memgraph docs MCP server. No API key needed.",
+    link: "Set up the MCP server",
+    href: "/database/getting-started/coding-with-ai/docs-mcp",
+  },
+  {
+    title: "Release notes",
+    text: "See what changed in the latest Memgraph, Zero and Lore releases.",
+    link: "Read release notes",
+    href: "/database/release-notes",
   },
 ];
 
 const TOOLS = [
-  {
-    title: "Memgraph Lab",
-    text: "Visual interface to write queries, explore graphs and style results.",
-    href: "/database/memgraph-lab",
-  },
-  {
-    title: "Memgraph Agent",
-    text: "AI terminal assistant that queries, imports data into and troubleshoots Memgraph.",
-    href: "/database/memgraph-agent",
-  },
+  { title: "Memgraph Lab", href: "/database/memgraph-lab" },
+  { title: "Memgraph Agent", href: "/database/memgraph-agent" },
 ];
 
-const Arrow = () => (
-  <svg viewBox="0 0 16 16" fill="none" className="h-4 w-4 shrink-0 transition-transform duration-200 group-hover:translate-x-1" aria-hidden="true">
-    <path d="M3 8h10m0 0L9 4m4 4-4 4" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
-  </svg>
+const HELP = [
+  { title: "Open an issue on GitHub", href: "https://github.com/memgraph/memgraph/issues" },
+  { title: "Ask on Discord", href: "https://discord.gg/memgraph" },
+];
+
+// Gradient link text: brand gradient in light mode, secondary (orange to yellow) in dark.
+const GRADIENT_TEXT =
+  "bg-clip-text text-transparent bg-[linear-gradient(90deg,#DC2223_0%,#720096_100%)] dark:bg-[linear-gradient(90deg,#FFC500_0%,#FB6E00_100%)]";
+
+// "Explore … →": the arrow moves 2 px right on hover.
+const ArrowLink = ({ children }: { children: string }) => (
+  <span className={`arrow-link text-base font-semibold leading-6 ${GRADIENT_TEXT}`}>
+    {children}
+    <span className="ml-2 inline-block transition-transform duration-150 group-hover:translate-x-[2px]">→</span>
+  </span>
 );
 
-const SectionTitle = ({ eyebrow, title }: { eyebrow: string; title: string }) => (
-  <div className="mb-8">
-    <p className="mb-2 text-xs font-semibold uppercase tracking-[0.2em] text-[#FB6E00]">{eyebrow}</p>
-    <h2 className="text-2xl font-bold tracking-tight text-neutral-900 dark:text-white sm:text-3xl">{title}</h2>
-  </div>
+const Heading = ({ children }: { children: string }) => (
+  <h2 className="w-full border-b border-[#F9F9F9] pb-[5px] text-[32px] font-medium leading-10 text-[#231F20] dark:border-[#4A4445] dark:text-[#F9F9F9]">
+    {children}
+  </h2>
 );
+
+const Intro = ({ children }: { children: string }) => (
+  <p className="mt-4 max-w-[832px] text-base leading-6 text-[#646265] dark:text-[#BAB8BB]">{children}</p>
+);
+
+// Tool and help cards: a gradient at 20% on hover (light), #646265 (dark).
+const LinkCard = ({ title, href }: { title: string; href: string }) => {
+  const external = href.startsWith("http");
+  const className =
+    "group flex items-center gap-[7.2px] rounded border border-[#E6E6E6] px-[17px] pb-[17px] pt-4 text-base font-medium leading-6 text-[#231F20] transition-colors hover:bg-[linear-gradient(149deg,rgba(255,197,0,0.2)_8%,rgba(220,34,35,0.2)_40.92%,rgba(114,0,150,0.2)_88%)] dark:border-[#4A4445] dark:text-[#F9F9F9] dark:hover:bg-[#646265] dark:hover:bg-none";
+  const body = (
+    <>
+      {title}
+      <span className="w-4 opacity-0 transition group-hover:translate-x-[2px] group-hover:opacity-100" aria-hidden="true">
+        →
+      </span>
+    </>
+  );
+  return external ? (
+    <a href={href} target="_blank" rel="noopener noreferrer" className={className}>
+      {body}
+    </a>
+  ) : (
+    <NextLink href={href} className={className}>
+      {body}
+    </NextLink>
+  );
+};
 
 export default function DocsHome() {
   return (
-    <div className="docs-home relative -mt-4 overflow-hidden">
-      {/* Background glow and grid */}
-      <div aria-hidden="true" className="pointer-events-none absolute inset-0 -z-10">
-        <div className="absolute -top-40 left-1/2 h-[36rem] w-[60rem] -translate-x-1/2 rounded-full bg-gradient-to-r from-[#FFC500]/25 via-[#FF0097]/20 to-[#720096]/25 blur-3xl dark:from-[#FFC500]/15 dark:via-[#FF0097]/15 dark:to-[#720096]/25" />
-        <div className="absolute inset-0 bg-[linear-gradient(to_right,rgba(127,127,127,0.08)_1px,transparent_1px),linear-gradient(to_bottom,rgba(127,127,127,0.08)_1px,transparent_1px)] bg-[size:48px_48px] [mask-image:radial-gradient(ellipse_at_top,black_30%,transparent_70%)]" />
-      </div>
-
-      <div className="mx-auto max-w-6xl px-6">
-        {/* Hero */}
-        <section className="pb-20 pt-20 text-center sm:pt-28">
-          <span className="inline-flex items-center gap-2 rounded-full border border-neutral-300/70 bg-white/60 px-4 py-1.5 text-xs font-medium text-neutral-700 backdrop-blur dark:border-white/10 dark:bg-white/5 dark:text-neutral-300">
-            <span className="h-1.5 w-1.5 rounded-full bg-gradient-to-r from-[#FFC500] to-[#FF0097]" />
+    <div className="docs-home -mt-4">
+      {/* Hero */}
+      <section className="flex min-h-[458px] flex-col items-center justify-center gap-5 px-6 text-center">
+        <span className="flex items-center gap-[10px] rounded-xl border border-[#FF7300] bg-[linear-gradient(166deg,rgba(255,115,0,0.04)_0%,rgba(221,34,34,0.04)_100%)] px-4 py-2 dark:border-[#FFC500]">
+          <img src="/docs/docs-home/badge-dot.svg" alt="" width={14} height={14} className="block" />
+          <span
+            className={`${dmMono.className} bg-clip-text text-sm uppercase leading-5 tracking-[1.4px] text-transparent bg-[linear-gradient(172deg,#FF7300_13.8%,#DD2222_86.4%)] dark:bg-[linear-gradient(170deg,#FFC500_0%,#DD2222_109.7%)]`}
+          >
             Memgraph documentation
           </span>
-          <h1 className="mx-auto mt-6 max-w-4xl text-4xl font-extrabold tracking-tight text-neutral-900 dark:text-white sm:text-6xl">
-            Everything you need to{" "}
-            <span className="bg-gradient-to-r from-[#FFC500] via-[#FB6E00] via-50% to-[#720096] bg-clip-text text-transparent">
-              build with Memgraph
-            </span>
-          </h1>
-          <p className="mx-auto mt-6 max-w-2xl text-lg text-neutral-600 dark:text-neutral-400">
-            Guides, references and release notes for the Memgraph graph database, Memgraph Zero and
-            Memgraph Lore.
-          </p>
-        </section>
+        </span>
+        <h1 className="text-[44px] font-semibold leading-[52px] text-[#231F20] dark:text-[#F9F9F9] sm:text-[60px] sm:leading-[68px]">
+          Build with Memgraph
+        </h1>
+        <p className="text-lg leading-7 text-[#646265] dark:text-[#BAB8BB]">
+          Guides, references and release notes for Memgraph, Memgraph Zero and Memgraph Lore.
+        </p>
+        <AlgoliaSearch hero className="w-full max-w-[560px] text-left" />
+      </section>
 
+      <div className="mx-auto max-w-[1200px] px-6 pb-24 pt-8 xl:px-0">
         {/* Products */}
-        <section className="pb-20">
-          <SectionTitle eyebrow="Products" title="Pick your product" />
-          <div className="grid gap-6 md:grid-cols-3">
-            {PRODUCTS.map((p) => (
-              <div key={p.name} className="group relative rounded-2xl p-px">
-                {/* Gradient border that sharpens on hover (no glow: off-brand for Zero and Lore) */}
-                <div aria-hidden="true" className={`absolute inset-0 rounded-2xl bg-gradient-to-br ${p.glow} opacity-20 transition-opacity duration-300 group-hover:opacity-100`} />
-                <div className="relative flex h-full flex-col rounded-2xl bg-white p-6 dark:bg-[#18181b]">
-                  <div className="flex items-center justify-between">
-                    <NextLink href={p.href} className="flex items-center">{p.logo}</NextLink>
-                    {p.badge && (
-                      <span className="rounded-full border border-[#FEEEDD] bg-[#FEEEDD] px-2.5 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-[#C24E10] dark:bg-transparent dark:text-[#FEEEDD]">
-                        {p.badge}
-                      </span>
-                    )}
-                  </div>
-                  <p className="mt-5 text-sm leading-relaxed text-neutral-600 dark:text-neutral-400">{p.tagline}</p>
-                  <p className="mt-4 inline-flex w-fit rounded-md bg-neutral-100 px-2 py-1 text-xs font-medium text-neutral-700 dark:bg-white/5 dark:text-neutral-300">
-                    For {p.audience.toLowerCase()}
-                  </p>
-                  <ul className="mt-6 space-y-1 border-t border-neutral-200 pt-4 dark:border-white/10">
-                    {p.links.map((l) => (
-                      <li key={l.title}>
-                        <NextLink
-                          href={l.href}
-                          className="group/link flex items-center justify-between rounded-md px-2 py-1.5 text-sm text-neutral-700 transition hover:bg-neutral-100 hover:text-neutral-900 dark:text-neutral-300 dark:hover:bg-white/5 dark:hover:text-white"
-                        >
-                          {l.title}
-                          <span className="opacity-0 transition group-hover/link:opacity-100">→</span>
-                        </NextLink>
-                      </li>
-                    ))}
-                  </ul>
-                  <NextLink
-                    href={p.href}
-                    className="mt-auto inline-flex items-center gap-2 pt-6 text-sm font-semibold text-neutral-900 dark:text-white"
-                  >
-                    Explore {p.name} <Arrow />
-                  </NextLink>
-                </div>
-              </div>
-            ))}
-          </div>
-        </section>
+        <Heading>Pick your product</Heading>
+        <div className="mt-6 grid gap-4 md:grid-cols-3">
+          {PRODUCTS.map((p) => (
+            <div
+              key={p.key}
+              className={`relative flex min-h-[451px] flex-col gap-4 overflow-hidden rounded-lg border bg-white px-6 pb-6 pt-7 shadow-[0_6px_20px_rgba(0,0,0,0.05)] transition-colors hover:bg-[#F9F9F9] dark:border-[#4A4445] dark:bg-[#2B2627] dark:shadow-none dark:hover:bg-[#3A3536] ${p.border}`}
+            >
+              <span aria-hidden="true" className="absolute inset-x-0 top-0 h-2" style={{ background: p.accent }} />
+              <ProductIcon product={p.key} />
+              <NextLink href={p.href} className="flex items-center gap-[10px]">
+                <span className="text-[22px] font-semibold leading-[30px] text-[#231F20] dark:text-[#F9F9F9]">{p.name}</span>
+                {p.badge && <NewBadge>{p.badge}</NewBadge>}
+              </NextLink>
+              <p className="text-base leading-6 text-[#646265] dark:text-[#BAB8BB]">{p.text}</p>
+              <p className="text-sm font-medium leading-[21px] text-[#231F20] dark:text-[#F9F9F9]">{p.audience}</p>
+              <hr className="border-[#E6E6E6] dark:border-[#4A4445]" />
+              <ul className="flex flex-col gap-3">
+                {p.links.map((l) => (
+                  <li key={l.title}>
+                    <NextLink
+                      href={l.href}
+                      className="text-base font-medium leading-6 text-[#231F20] hover:text-[#8C0082] dark:text-[#F9F9F9] dark:hover:bg-[linear-gradient(90deg,#FFC500_0%,#FB6E00_100%)] dark:hover:bg-clip-text dark:hover:text-transparent"
+                    >
+                      {l.title}
+                    </NextLink>
+                  </li>
+                ))}
+              </ul>
+              <NextLink href={p.href} className="group mt-auto pt-0">
+                <ArrowLink>{p.explore}</ArrowLink>
+              </NextLink>
+            </div>
+          ))}
+        </div>
+
+        {/* What's new */}
+        <div className="mt-16">
+          <Heading>What's new</Heading>
+        </div>
+        <div className="mt-6 grid gap-4 md:grid-cols-3">
+          {NEWS.map((n) => (
+            <NextLink
+              key={n.title}
+              href={n.href}
+              className="news-card group flex min-h-[259px] flex-col gap-3 rounded-lg border border-[#E6E6E6] bg-[#F9F9F9] p-6 transition-colors hover:border-[#231F20] hover:bg-[#231F20] dark:border-[#4A4445] dark:bg-[#3A3536] dark:hover:border-[#231F20] dark:hover:bg-[#231F20]"
+            >
+              {n.icon && <ProductIcon product={n.icon} />}
+              <span className="text-lg font-semibold leading-[26px] text-[#231F20] group-hover:text-[#F9F9F9] dark:text-[#F9F9F9]">
+                {n.title}
+              </span>
+              <span className="text-base leading-6 text-[#646265] group-hover:text-[#BAB8BB] dark:text-[#BAB8BB]">{n.text}</span>
+              <span className="mt-auto">
+                <ArrowLink>{n.link}</ArrowLink>
+              </span>
+            </NextLink>
+          ))}
+        </div>
 
         {/* Tools */}
-        <section className="pb-20">
-          <SectionTitle eyebrow="Tools" title="Work with Memgraph your way" />
-          <div className="grid gap-4 sm:grid-cols-2">
-            {TOOLS.map((t) => (
-              <NextLink
-                key={t.href}
-                href={t.href}
-                className="group flex items-start justify-between gap-4 rounded-xl border border-neutral-200 bg-white/60 p-5 transition hover:-translate-y-0.5 hover:border-[#FB6E00]/60 dark:border-white/10 dark:bg-white/[0.03] dark:hover:border-[#FB6E00]/60"
-              >
-                <span>
-                  <span className="block font-semibold text-neutral-900 dark:text-white">{t.title}</span>
-                  <span className="mt-1 block text-sm text-neutral-600 dark:text-neutral-400">{t.text}</span>
-                </span>
-                <span className="mt-1 text-neutral-400 group-hover:text-[#FB6E00]"><Arrow /></span>
-              </NextLink>
-            ))}
-          </div>
-        </section>
+        <div className="mt-16">
+          <Heading>Tools</Heading>
+        </div>
+        <Intro>
+          Write queries and explore graphs visually in Memgraph Lab, or let Memgraph Agent query, import data and
+          troubleshoot from your terminal.
+        </Intro>
+        <div className="mt-6 grid gap-4 md:grid-cols-3">
+          {TOOLS.map((t) => (
+            <LinkCard key={t.href} {...t} />
+          ))}
+        </div>
 
         {/* Help */}
-        <section className="pb-24">
-          <div className="relative overflow-hidden rounded-2xl bg-gradient-to-r from-[#FB6E00] via-[#FF0097] to-[#720096] p-px">
-            <div className="flex flex-col items-start justify-between gap-6 rounded-2xl bg-white px-8 py-8 dark:bg-[#18181b] sm:flex-row sm:items-center">
-              <div>
-                <h2 className="text-xl font-bold text-neutral-900 dark:text-white">Stuck or found a bug?</h2>
-                <p className="mt-1 text-sm text-neutral-600 dark:text-neutral-400">
-                  Open an issue on GitHub, or ask Memgraph engineers and other users on Discord.
-                </p>
-              </div>
-              <div className="flex gap-3">
-                <a
-                  href="https://github.com/memgraph/memgraph/issues"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="group inline-flex items-center gap-2 rounded-full bg-neutral-900 px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-neutral-700 dark:bg-white dark:text-neutral-900 dark:hover:bg-neutral-200"
-                >
-                  Open an issue <Arrow />
-                </a>
-                <a
-                  href="https://discord.gg/memgraph"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center rounded-full border border-neutral-300 px-5 py-2.5 text-sm font-semibold text-neutral-800 transition hover:border-neutral-500 dark:border-white/20 dark:text-white dark:hover:border-white/40"
-                >
-                  Ask on Discord
-                </a>
-              </div>
-            </div>
-          </div>
-        </section>
+        <div className="mt-16">
+          <Heading>Get help</Heading>
+        </div>
+        <Intro>Stuck or found a bug? Open an issue on GitHub, or ask Memgraph engineers and other users on Discord.</Intro>
+        <div className="mt-6 grid gap-4 md:grid-cols-3">
+          {HELP.map((h) => (
+            <LinkCard key={h.href} {...h} />
+          ))}
+        </div>
       </div>
     </div>
   );

@@ -12,7 +12,7 @@ export default {
   // One folder per product, each with its own sidebar. Their navbar links are
   // hidden in globals.css; the product switcher in the logo replaces them.
   "database": {
-    title: "Memgraph Database",
+    title: "Memgraph DB",
     type: "page",
   },
   "memgraph-zero": {
