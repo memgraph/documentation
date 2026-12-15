@@ -25,7 +25,7 @@ function quality(accept: string, type: string): number {
  * version in a Link header too.
  */
 export function middleware(request: NextRequest) {
-  // Without the /docs basePath, e.g. "/" or "/querying/vector-search".
+  // Without the /docs basePath, e.g. "/database/querying/vector-search".
   const route = request.nextUrl.pathname.replace(/\/$/, '') || '/'
   if (!routes.has(route)) return NextResponse.next()
 
