@@ -31,16 +31,24 @@ const OPTIONAL_PREFIXES = [
   '/database/coming-soon',
 ]
 
-// Products documented outside the database, by top-level route. Every other page
-// belongs to the database. The label opens each Markdown page so an agent that
-// lands on one page knows which product and query language it is reading about.
+// Each product's docs live under its own top-level route. The label opens each
+// Markdown page so an agent that lands on one page knows which product and query
+// language it is reading about. The docs home belongs to no single product.
 const PRODUCTS = [
+  {
+    prefix: '/database',
+    label: 'Memgraph DB documentation (the graph database, queried with Cypher).',
+  },
   {
     prefix: '/memgraph-zero',
     label: 'Memgraph Zero documentation (zero-ETL graph queries over existing data with MemGQL, in GQL).',
   },
+  {
+    prefix: '/memgraph-lore',
+    label: 'Memgraph Lore documentation (a graph intelligence workspace: ask questions of your connected data in plain language).',
+  },
 ]
-const DEFAULT_PRODUCT = 'Memgraph database documentation (queried with Cypher).'
+const HOME_LABEL = 'Memgraph documentation for Memgraph DB, Memgraph Zero and Memgraph Lore.'
 
 const PAGE_EXTS = ['.mdx', '.md']
 const MAX_DESC = 160
@@ -398,10 +406,10 @@ const within = (route, prefix) => route === prefix || route.startsWith(`${prefix
  */
 function agentNote(route) {
   const root = `[llms.txt](${SITE}/llms.txt)`
-  if (route === '/index') return `> ${DEFAULT_PRODUCT} Index of all pages: ${root}.`
+  if (route === '/index') return `> ${HOME_LABEL} Index of all pages: ${root}.`
 
   const product =
-    PRODUCTS.find((p) => within(route, p.prefix))?.label ?? DEFAULT_PRODUCT
+    PRODUCTS.find((p) => within(route, p.prefix))?.label ?? HOME_LABEL
   const section = indexRoutes
     .filter((prefix) => within(route, prefix))
     .sort((a, b) => b.length - a.length)[0]
