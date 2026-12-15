@@ -27,9 +27,11 @@ function quality(accept: string, type: string): number {
 export function middleware(request: NextRequest) {
   // Without the /docs basePath, e.g. "/database/querying/vector-search".
   const route = request.nextUrl.pathname.replace(/\/$/, '') || '/'
-  if (!routes.has(route)) return NextResponse.next()
+  // The docs home has no Markdown version of its own: its Markdown answer is
+  // llms.txt, which explains how agents can use the docs and lists every page.
+  if (route !== '/' && !routes.has(route)) return NextResponse.next()
 
-  const md = route === '/' ? '/index.md' : `${route}.md`
+  const md = route === '/' ? '/llms.txt' : `${route}.md`
   const accept = request.headers.get('accept') ?? ''
   const wantsMarkdown = quality(accept, 'text/markdown')
   const markdown = wantsMarkdown > 0 && wantsMarkdown >= quality(accept, 'text/html')
@@ -38,6 +40,8 @@ export function middleware(request: NextRequest) {
     : NextResponse.next()
   // The same URL now has two representations; caches must key on Accept.
   response.headers.set('Vary', 'Accept')
+  // llms.txt is served as text/plain; it is Markdown, which is what was asked for.
+  if (markdown && route === '/') response.headers.set('Content-Type', 'text/markdown; charset=utf-8')
   if (!markdown) {
     response.headers.set('Link', `<${SITE}${md}>; rel="alternate"; type="text/markdown"`)
   }
