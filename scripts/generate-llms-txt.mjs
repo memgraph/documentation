@@ -496,12 +496,21 @@ function build() {
   lines.push('# Memgraph documentation')
   lines.push('')
   lines.push(
-    '> Memgraph is the graph engine for AI context, built for real-time graph',
-    '> reasoning. It complements vector search with structured, connected context',
-    '> and traceable multi-hop reasoning across enterprise data in milliseconds.',
-    '> One in-memory engine serves two workloads: AI context (GraphRAG, AI memory',
-    '> and agentic reasoning) and real-time graph analytics. Memgraph speaks Cypher',
-    '> and runs graph algorithms, vector search and GraphRAG pipelines in-database.'
+    '> These docs cover three Memgraph products:',
+    '>',
+    '> - Memgraph DB is the graph engine for AI context, built for real-time graph',
+    '>   reasoning. It complements vector search with structured, connected context',
+    '>   and traceable multi-hop reasoning across enterprise data in milliseconds.',
+    '>   One in-memory engine serves two workloads: AI context (GraphRAG, AI memory',
+    '>   and agentic reasoning) and real-time graph analytics. It speaks Cypher and',
+    '>   runs graph algorithms, vector search and GraphRAG pipelines in-database.',
+    '> - Memgraph Zero runs zero-ETL graph queries over existing data with MemGQL,',
+    '>   in GQL, not Cypher.',
+    '> - Memgraph Lore is a graph intelligence workspace: you ask questions of your',
+    '>   connected data in plain language.',
+    '>',
+    '> Most sections below are about Memgraph DB. Zero and Lore have their own',
+    '> sections at the end.'
   )
   lines.push('')
   lines.push(
