@@ -40,8 +40,6 @@ export function middleware(request: NextRequest) {
     : NextResponse.next()
   // The same URL now has two representations; caches must key on Accept.
   response.headers.set('Vary', 'Accept')
-  // llms.txt is served as text/plain; it is Markdown, which is what was asked for.
-  if (markdown && route === '/') response.headers.set('Content-Type', 'text/markdown; charset=utf-8')
   if (!markdown) {
     response.headers.set('Link', `<${SITE}${md}>; rel="alternate"; type="text/markdown"`)
   }
