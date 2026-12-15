@@ -111,11 +111,9 @@ For example, finding all `Person` nodes which have a name ending with `son`:
 MATCH (n:Person) WHERE n.name =~ ".*son$" RETURN n;
 ```
 
-The regular expression syntax is based on the modified ECMAScript regular
-expression grammar. The ECMAScript grammar can be found
-[here](http://ecma-international.org/ecma-262/5.1/#sec-15.10), while the
-modifications are described in [this
-document](https://en.cppreference.com/w/cpp/regex/ecmascript).
+The pattern must match the whole string. For the syntax, inline flags such as
+`(?i)`, and what changed in Memgraph 3.16, see
+[regular expressions](/querying/clauses/where#3-regular-expressions).
 
 ## RETURN
 
