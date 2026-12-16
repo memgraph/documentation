@@ -22,7 +22,7 @@ Memgraph. Make sure you read both tutorials to see what fits your needs.
 From Memgraph 3.13, the `migrate` procedures need a Memgraph Enterprise
 license, like the [`cross_database`](/database/advanced-algorithms/available-algorithms/cross_database)
 module they call. See [Enable Memgraph
-Enterprise](/database/database-management/enabling-memgraph-enterprise).
+Enterprise](/database/database-management/enterprise-license).
 </Callout>
 
 In two of our blog posts, we've covered the [differences between relational and
@@ -46,7 +46,7 @@ To follow along, you will need:
 - **Memgraph MAGE** which includes **Memgraph** and **MAGE**, an advanced graph
   algorithms and modules library. To install the Memgraph MAGE and set it up,
 please follow the [getting started guide](/database/getting-started).
-- A [Memgraph Enterprise license](/database/database-management/enabling-memgraph-enterprise).
+- A [Memgraph Enterprise license](/database/database-management/enterprise-license).
 - (optional) A running relational database either with your own schema and data
   or the data we provided to populate the tables. Here we will be using PostgreSQL, but
   you can also choose whatever external source, if it is supported inside 

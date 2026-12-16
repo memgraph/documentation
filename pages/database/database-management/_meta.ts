@@ -4,7 +4,7 @@ export default {
   "clustering": "Clustering",
   "configuration": "Configuration",
   "debugging": "Debugging",
-  "enabling-memgraph-enterprise": "Enable Memgraph Enterprise",
+  "enterprise-license": "Enterprise license",
   "logs": "Logs",
   "monitoring": "Monitoring",
   "grafana-dashboards-and-alerts": "Grafana dashboards and alerts",
