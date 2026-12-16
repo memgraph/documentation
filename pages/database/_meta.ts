@@ -1,7 +1,6 @@
 export default {
   "index": "Overview",
   "getting-started": "Getting started",
-  "community-and-enterprise": "Community and Enterprise",
   "ai-ecosystem": "AI applications",
   "client-libraries": "Client libraries",
   "fundamentals": "Fundamentals",
