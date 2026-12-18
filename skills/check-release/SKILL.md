@@ -70,7 +70,7 @@ From the version or Memgraph milestone the user gives (e.g. `mg-v3.15.0`):
   the **release PR**, linked as `DOCS ->` in the Memgraph milestone
   description.
 - **Release notes section:** the `### Memgraph v<full_version>` heading in
-  `pages/release-notes.mdx` on the release branch.
+  `pages/database/release-notes.mdx` on the release branch.
 
 If the branch, the docs milestone or the release PR is missing, the release
 hasn't been started: run the `new-release-branch` skill first.
@@ -141,7 +141,7 @@ In the release notes section on the release branch:
 - Every PR labeled `breaking` is under the Breaking changes heading, and only
   there.
 - Every `Docs needed` entry links the docs page for the change (a
-  root-relative link such as `/querying/text-search#create-text-index`). CI
+  root-relative link such as `/database/querying/text-search#create-text-index`). CI
   checks the page and section exist; this step checks the link is there.
 
 Fix each gap with `write-changelog-item`, one entry at a time.
@@ -377,14 +377,14 @@ the release ready, including a merged noticed-fixes PR (step 6).
 
 ### 10. Set the release dates
 
-In `pages/release-notes.mdx`, set the date on the release's
+In `pages/database/release-notes.mdx`, set the date on the release's
 `### Memgraph v<version> - <date>` heading (and its `### Lab v<version> -
 <date>` heading, if Lab ships with it) to today, in the same format (e.g.
 `May 6th, 2026` → `May 13th, 2026`).
 
 ### 11. Update the download links and pinned versions
 
-In `pages/getting-started/install-memgraph/direct-download-links.mdx`,
+In `pages/database/getting-started/install-memgraph/direct-download-links.mdx`,
 replace **every** occurrence of the previous version with the new one.
 
 - The file has download URLs for the Docker images and the DEB and RPM
@@ -396,14 +396,14 @@ replace **every** occurrence of the previous version with the new one.
 
 Do the same in the pages that pin the version in their install steps:
 
-- `linux.mdx` and `wsl.mdx` under `pages/getting-started/install-memgraph/`:
+- `linux.mdx` and `wsl.mdx` under `pages/database/getting-started/install-memgraph/`:
   the download URLs, the package file names and the sample `You are running
   Memgraph v<version>` output.
-- `pages/getting-started/install-memgraph/docker.mdx`: the
+- `pages/database/getting-started/install-memgraph/docker.mdx`: the
   `memgraph/memgraph:<version>` and `memgraph/memgraph:<version>-fips` tags.
 
 Leave history notes alone ("As of Memgraph 3.13", "new in 3.14.0", "from
-version 3.12.0"). Then search `pages/getting-started/install-memgraph/` for
+version 3.12.0"). Then search `pages/database/getting-started/install-memgraph/` for
 the previous version and check that only history notes remain.
 
 Run `pnpm check` again, then commit and push to the release branch.

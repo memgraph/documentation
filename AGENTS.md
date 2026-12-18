@@ -2,7 +2,7 @@
 
 Source for [memgraph.com/docs](https://memgraph.com/docs), built with Nextra 3.
 Pages are `.mdx` files in `pages/`; the file path is the URL
-(`pages/querying/text-search.mdx` → `/docs/querying/text-search`).
+(`pages/database/querying/text-search.mdx` → `/docs/database/querying/text-search`).
 
 ## Writing or changing docs
 
@@ -18,7 +18,7 @@ The short version, for everyone:
 - Every page has `title` and `description` frontmatter and one `#` heading
   that matches the title. Headings are in sentence case.
 - Internal links are root-relative, without `/docs` or `.mdx`:
-  `[text search](/querying/text-search)`. Link to the final page, not to an
+  `[text search](/database/querying/text-search)`. Link to the final page, not to an
   old address that redirects, and to a `#section` that exists.
 - Images go in `public/pages/` and are linked as `/pages/...`, with alt text.
 - Every code block has a language; `cypher` blocks run as written on the
@@ -29,7 +29,7 @@ The short version, for everyone:
   renamed, moved or deleted page gets a redirect in `next.config.mjs`, and
   links to it are updated.
 - Renaming a heading changes its anchor: update every link to the old one.
-- Release notes (`pages/release-notes.mdx`) follow
+- Release notes (`pages/database/release-notes.mdx`) follow
   `skills/write-changelog-item/SKILL.md`.
 
 ## Branches and PRs
