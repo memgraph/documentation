@@ -1289,7 +1289,8 @@ explicit LocalTime(const mgp_local_time *const_ptr)
 ```
 
 Creates a LocalTime object from the given string representing a date in the ISO 8601 format
-(`[T]hh:mm:ss`, `[T]hh:mm`, `[T]hhmmss`, `[T]hhmm`, or `[T]hh`).
+(`[T]hh:mm:ss`, `[T]hh:mm`, `[T]hhmmss`, `[T]hhmm`, or `[T]hh`). Seconds can have a decimal
+fraction of 1 to 9 digits, as in [LocalTime](/fundamentals/data-types#localtime).
 
 ```cpp
 explicit LocalTime(std::string_view string)
@@ -1422,7 +1423,9 @@ explicit LocalDateTime(const mgp_local_date_time *const_ptr)
 ```
 
 Creates a LocalDateTime object from the given string representing a date in the ISO 8601 format
-(`YYYY-MM-DDThh:mm:ss`, `YYYY-MM-DDThh:mm`, `YYYYMMDDThhmmss`, `YYYYMMDDThhmm`, or `YYYYMMDDThh`).
+(`YYYY-MM-DDThh:mm:ss`, `YYYY-MM-DDThh:mm`, `YYYY-MM-DD`, `YYYY-MM`, `YYYYMMDDThhmmss`,
+`YYYYMMDDThhmm`, `YYYYMMDDThh`, or `YYYYMMDD`), parsed as in
+[LocalDateTime](/fundamentals/data-types#localdatetime).
 
 ```cpp
 explicit LocalDateTime(std::string_view string)
@@ -1579,9 +1582,11 @@ explicit ZonedDateTime(mgp_zoned_date_time *ptr)
 explicit ZonedDateTime(const mgp_zoned_date_time *const_ptr)
 ```
 Creates a `ZonedDateTime` object from the given string representing a date in the ISO 8601 format
-(`YYYY-MM-DDThh:mm:ss`, `YYYY-MM-DDThh:mm`, `YYYYMMDDThhmmss`, `YYYYMMDDThhmm`, or `YYYYMMDDThh`).
+(`YYYY-MM-DDThh:mm:ss`, `YYYY-MM-DDThh:mm`, `YYYY-MM-DD`, `YYYY-MM`, `YYYYMMDDThhmmss`,
+`YYYYMMDDThhmm`, `YYYYMMDDThh`, or `YYYYMMDD`), parsed as in
+[ZonedDateTime](/fundamentals/data-types#zoneddatetime).
 The string can also include timezone information as a numeric offset (`+HH:MM` or `-HH:MM`) or
-a named timezone identifier (`[America/New_York]`).
+a named timezone identifier (`[America/New_York]`), but only if it has a time part.
 ```cpp
 explicit ZonedDateTime(std::string_view string)
 ```

@@ -450,10 +450,11 @@ Example:
 CREATE (:School {Calculus: localTime("09:15:00")});
 ```
 
-`seconds` can be defined as decimal fractions with up to 6 digits. The first 3
-digits represent milliseconds, and the last 3 digits microseconds. For example,
-the string `T22:10:32.300600` specifies `300` milliseconds and `600`
-microseconds.
+`seconds` can have a decimal fraction of 1 to 9 digits. Memgraph stores time to
+the microsecond, so it pads a shorter fraction with zeros and drops the digits
+after the sixth. For example, the strings `T22:10:32.3006` and
+`T22:10:32.300600` both specify `300` milliseconds and `600` microseconds.
+Before Memgraph 3.16, the fraction had to have exactly 3 or 6 digits.
 
 You can call `localTime` without arguments. This effectively sets the time field
 to the current time of the calendar (UTC clock).
@@ -478,12 +479,34 @@ You can access the individual fields of a LocalTime through its properties:
 |   second    |   Returns the second field    |
 | millisecond | Returns the millisecond field |
 | microsecond | Returns the microsecond field |
+|  nanosecond | Returns the nanosecond field  |
 
 Example:
 
 ```cypher
 MATCH (s:School) RETURN s.Calculus.hour;
 ```
+
+The `nanosecond` property is the whole fraction of the second in nanoseconds.
+It combines the `millisecond` and `microsecond` fields, so it is always a
+multiple of 1,000:
+
+```cypher
+WITH localTime("09:15:00.123456") AS t
+RETURN t.millisecond, t.microsecond, t.nanosecond;
+```
+
+```plaintext copy=false
++---------------+---------------+---------------+
+| t.millisecond | t.microsecond | t.nanosecond  |
++---------------+---------------+---------------+
+| 123           | 456           | 123456000     |
++---------------+---------------+---------------+
+```
+
+The all-properties [map projection](#map-projection) `t {.*}` of a `LocalTime`
+value returns its fields as a map. Before Memgraph 3.16, that map had no
+`nanosecond` key.
 
 ### LocalDateTime
 
@@ -519,8 +542,8 @@ This means that the two give different epoch offsets and are fundamentally diffe
 **Strings**
 
 For strings, the local time format is specified by the ISO 8601:
-`YYYY-MM-DDThh:mm:ss` or `YYYY-MM-DDThh:mm` or `YYYYMMDDThhmmss` or
-`YYYYMMDDThhmm` or `YYYYMMDDThh`.
+`YYYY-MM-DDThh:mm:ss` or `YYYY-MM-DDThh:mm` or `YYYY-MM-DD` or `YYYY-MM` or
+`YYYYMMDDThhmmss` or `YYYYMMDDThhmm` or `YYYYMMDDThh` or `YYYYMMDD`.
 
 | name | description |
 | :--: | :---------: |
@@ -536,6 +559,12 @@ Example:
 ```cypher
 CREATE (:Flights {AIR123: localDateTime("2021-10-05T14:15:00")});
 ```
+
+A string with only a date stands for midnight at the start of that day (the
+first day of the month for `YYYY-MM`), so `localDateTime("2021-10-05")` is
+the same as `localDateTime("2021-10-05T00:00")`. Before Memgraph 3.16, the
+string needed a time part. Seconds can have a decimal fraction, as in
+[LocalTime](#localtime).
 
 You can call `localDateTime` without arguments. This effectively sets the date
 and time fields to the current date and time of the calendar.
@@ -563,12 +592,18 @@ You can access the individual fields of LocalDateTime through its properties:
 |   second    |   Returns the second field    |
 | millisecond | Returns the millisecond field |
 | microsecond | Returns the microsecond field |
+|  nanosecond | Returns the nanosecond field  |
 
 Example:
 
 ```cypher
 MATCH (f:Flights) RETURN f.AIR123.year;
 ```
+
+The `nanosecond` property works as in [LocalTime](#localtime). The
+all-properties [map projection](#map-projection) `t {.*}` of a `LocalDateTime`
+value returns its fields as a map. Before Memgraph 3.16, that map had no
+`nanosecond` key.
 
 #### Database timezone
 
@@ -619,6 +654,12 @@ CREATE (:Flight {AIR123: datetime("2024-04-21T14:15:00-07:00[America/Los_Angeles
 CREATE (:Flight {AIR123: datetime("2021-04-21T14:15:00Z")});
 ```
 
+A string with only a date stands for midnight UTC at the start of that day:
+`datetime("2024-04-21")` is the same as `datetime("2024-04-21T00:00Z")`. A
+timezone needs a time part, so `datetime("2024-04-21+02:00")` raises an error
+that starts with `Invalid ZonedDateTime format. A timezone requires a time part.`
+Before Memgraph 3.16, `datetime()` didn't accept a string without a time part.
+
 **Maps**
 
 Maps for constructing `ZonedDateTime` values may have the following fields:
@@ -654,23 +695,58 @@ CREATE (:Flight {AIR123: datetime()});
 
 You can access the individual fields of ZonedDateTime through its properties:
 
-|    name     |          description             |
-| :---------: | :------------------------------: |
-| year        | Returns the year field           |
-| month       | Returns the month field          |
-| day         | Returns the day field            |
-| hour        | Returns the hour field           |
-| minute      | Returns the minute field         |
-| second      | Returns the second field         |
-| millisecond | Returns the millisecond field    |
-| microsecond | Returns the microsecond field    |
-| timezone    | Returns the timezone (as string) |
+|     name     |                  description                  |
+| :----------: | :-------------------------------------------: |
+| year         | Returns the year field                        |
+| month        | Returns the month field                       |
+| day          | Returns the day field                         |
+| hour         | Returns the hour field                        |
+| minute       | Returns the minute field                      |
+| second       | Returns the second field                      |
+| millisecond  | Returns the millisecond field                 |
+| microsecond  | Returns the microsecond field                 |
+| nanosecond   | Returns the nanosecond field                  |
+| timezone     | Returns the timezone (as string)              |
+| offset       | Returns the UTC offset (as string)            |
+| epochMillis  | Returns the milliseconds since the Unix epoch |
+| epochSeconds | Returns the seconds since the Unix epoch      |
 
 Example:
 
 ```cypher
 MATCH (f: Flight) RETURN f.AIR123.timezone;
 ```
+
+The `epochMillis` and `epochSeconds` properties count from
+`1970-01-01T00:00:00Z` (the Unix epoch), so two values for the same instant in
+different timezones return the same number. The `=` operator compares the
+timezone too, so `datetime("2024-01-02T04:04:05+01:00") = datetime("2024-01-02T03:04:05Z")`
+returns `false`. To check whether two values are the same instant, compare
+their `epochMillis`.
+
+The `offset` property is the offset from UTC in effect at that instant, as
+`"+hh:mm"` or `"-hh:mm"`, or `"Z"` for a zero offset. For a named timezone, it
+follows daylight saving time, so
+`datetime("2024-07-01T12:00:00[Europe/Zagreb]").offset` is `"+02:00"`.
+
+```cypher
+WITH datetime("2024-01-02T03:04:05.123456-05:30") AS d
+RETURN d.epochSeconds, d.epochMillis, d.nanosecond, d.offset;
+```
+
+```plaintext copy=false
++----------------+----------------+----------------+----------------+
+| d.epochSeconds | d.epochMillis  | d.nanosecond   | d.offset       |
++----------------+----------------+----------------+----------------+
+| 1704184445     | 1704184445123  | 123456000      | "-05:30"       |
++----------------+----------------+----------------+----------------+
+```
+
+The `epochMillis` property rounds down to the whole millisecond, and
+`epochSeconds` is `epochMillis` divided by 1,000 with the remainder dropped.
+For an instant before 1970, the two round in opposite directions: for
+`datetime("1969-12-31T23:59:59.500Z")`, `epochMillis` is `-500` and
+`epochSeconds` is `0`.
 
 ### Temporal type arithmetic
 
