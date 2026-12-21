@@ -70,6 +70,16 @@ export default withNextra({
         permanent: true
       },
       {
+        source: '/sandbox',
+        destination: '/database/getting-started/sandbox',
+        permanent: true
+      },
+      {
+        source: '/sandbox.md',
+        destination: '/database/getting-started/sandbox.md',
+        permanent: true
+      },
+      {
         source: '/getting-started/licensing',
         destination: '/database/getting-started/community-and-enterprise',
         permanent: true
