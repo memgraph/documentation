@@ -71,12 +71,12 @@ export default withNextra({
       },
       {
         source: '/sandbox',
-        destination: '/database/getting-started/sandbox',
+        destination: '/database/getting-started/coding-with-ai/sandbox',
         permanent: true
       },
       {
         source: '/sandbox.md',
-        destination: '/database/getting-started/sandbox.md',
+        destination: '/database/getting-started/coding-with-ai/sandbox.md',
         permanent: true
       },
       {
