@@ -225,7 +225,7 @@ Output:
 
 ## 9. Setting nested properties
 
-Since Memgraph 3.6, Memgraph supports **nested properties**. Nested properties allow you to define and modify values inside `Map` property types.
+Since Memgraph 3.6, you can use **nested properties**. Nested properties allow you to define and modify values inside `Map` property types.
 Before nested property support was introduced, users could only set base properties using queries such as:
 ```cypher
 MATCH (n:Person {name: 'Harry'}) SET n.age = 21;
@@ -284,7 +284,7 @@ This ensures that map merging is always type-safe and consistent.
 
 ## 10. Removing nested properties
 
-Since Memgraph 3.6, Memgraph also supports removing nested properties for easier manipulation of map objects
+Since Memgraph 3.6, you can also remove nested properties for easier manipulation of map objects
 within the node or relationship property store. The following query performs nested property removal:
 ```cypher
 MATCH (n:Person {name: 'Harry'}) REMOVE n.details.age;
