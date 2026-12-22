@@ -1,6 +1,6 @@
 ---
 title: SET clause
-description: Dive into the intricacies of the SET clause in Memgraph. Detailed documentation paving the way to proficient graph computing.
+description: Set node labels and node and relationship properties with the SET clause, including copying, replacing and nested properties.
 ---
 
 # SET clause
@@ -41,13 +41,13 @@ Output:
 +--------------+--------------+
 | c.name       | c.population |
 +--------------+--------------+
-| Germany      | 83000001     |
+| "Germany"    | 83000001     |
 +--------------+--------------+
 ```
 
 ## 2. Setting multiple properties
 
-The `SET` clause can be used to set the value of multiple properties nodes or relationships by separating them with a comma:
+The `SET` clause can be used to set the value of multiple properties on nodes or relationships by separating them with a comma:
 
 ```cypher
 MATCH (c:Country {name: 'Germany'})
@@ -61,7 +61,7 @@ Output:
 +--------------+--------------+--------------+
 | c.name       | c.population | c.capital    |
 +--------------+--------------+--------------+
-| Germany      | 83000002     | Berlin       |
+| "Germany"    | 83000002     | "Berlin"     |
 +--------------+--------------+--------------+
 ```
 
@@ -116,11 +116,11 @@ RETURN c.population;
 Output:
 
 ```nocopy
-+---------------+
-| c.population  |
-+---------------+
-| not available |
-+---------------+
++-----------------+
+| c.population    |
++-----------------+
+| "not available" |
++-----------------+
 ```
 
 ## 5. Remove a property
@@ -225,7 +225,7 @@ Output:
 
 ## 9. Setting nested properties
 
-Starting from **version 3.6**, Memgraph supports **nested properties**. Nested properties allow you to define and modify values inside `Map` property types.
+Since Memgraph 3.6, Memgraph supports **nested properties**. Nested properties allow you to define and modify values inside `Map` property types.
 Before nested property support was introduced, users could only set base properties using queries such as:
 ```cypher
 MATCH (n:Person {name: 'Harry'}) SET n.age = 21;
@@ -259,8 +259,12 @@ Output:
 
 There are a few edge cases when working with nested properties:
 If the parent property is not of type `Map`, the query will **throw an exception**:
-```cypher
+```cypher invalid
 MATCH (n:Person {name: 'Harry'}) SET n.name.surname = 'Johnson' // ERROR because n.name is a string, not a map
+```
+
+```plaintext copy=false
+Nested property must be of type Map!
 ```
 
 {<h3 id="appending-to-nested-properties" className="custom-header"> Appending to nested properties </h3>}
@@ -280,7 +284,7 @@ This ensures that map merging is always type-safe and consistent.
 
 ## 10. Removing nested properties
 
-Starting from version v3.6, Memgraph also supports removing nested properties for easier manipulation of map objects
+Since Memgraph 3.6, Memgraph also supports removing nested properties for easier manipulation of map objects
 within the node or relationship property store. The following query performs nested property removal:
 ```cypher
 MATCH (n:Person {name: 'Harry'}) REMOVE n.details.age;
