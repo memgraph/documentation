@@ -8,11 +8,13 @@ import { Callout } from 'nextra/components'
 
 # Expressions
 
-The following sections describe some of the other supported features.
+Expressions compute values inside a query. This page covers string and list
+operators, ordering comparisons, parameters, `CASE`, comparisons with `null`,
+pattern and subquery expressions, and pattern and list comprehension.
 
 ## String operators
 
-Apart from comparison and concatenation operators Cypher provides special
+Apart from comparison and concatenation operators, Cypher provides special
 string operators for easier matching of substrings:
 
 | Operator          | Description                                                      |
@@ -21,12 +23,27 @@ string operators for easier matching of substrings:
 | `a ENDS WITH b`   | Returns true if the suffix of string a is equal to string b.     |
 | `a CONTAINS b`    | Returns true if some substring of string a is equal to string b. |
 
-For example, if you want to return the names of all `Person` nodes where the name starts with `Joh` the query would be:
+For example, create three `Person` nodes:
+
+```cypher
+CREATE (:Person {name: 'John'}), (:Person {name: 'Johanna'}), (:Person {name: 'Anna'});
+```
+
+To return the names of all `Person` nodes where the name starts with `Joh`:
 
 ```cypher
 MATCH (p:Person)
 WHERE p.name STARTS WITH 'Joh'
 RETURN p.name;
+```
+
+```plaintext copy=false
++-----------+
+| p.name    |
++-----------+
+| "John"    |
+| "Johanna" |
++-----------+
 ```
 
 ## List operators
@@ -262,7 +279,7 @@ CREATE (:Node {property: row.property});
 
 ### Label parameterization
 
-Starting from version 3.1, Memgraph allows node labels to be created using
+Since Memgraph 3.1, node labels can be created using
 expressions of type `String` or `List[String]`. 
 
 **Static label parameterization**
@@ -307,9 +324,13 @@ RETURN n;
 
 **Not supported (e.g., in `MATCH` or `MERGE`):**
 
-```cypher
+```cypher invalid
 MATCH (n $propertyMap) 
 RETURN n;
+```
+
+```plaintext copy=false
+Property map matching not supported in MATCH/MERGE clause!
 ```
 
 
@@ -362,11 +383,27 @@ Conditional expressions can be expressed in the Cypher language with the `CASE`
 expression. A simple form is used to compare an expression against multiple
 predicates. `CASE` returns the expression after `THEN` for the first predicate
 that matches. If none matches, it returns the expression after `ELSE`, or
-`null` if there's no `ELSE`:
+`null` if there's no `ELSE`. For example, create three `Price` nodes:
 
 ```cypher
-MATCH (n)
-RETURN CASE n.currency WHEN "DOLLAR" THEN "$" WHEN "EURO" THEN "€" ELSE "UNKNOWN" END;
+CREATE (:Price {currency: 'DOLLAR'}), (:Price {currency: 'EURO'}), (:Price {currency: 'YEN'});
+```
+
+Then return a symbol for each currency:
+
+```cypher
+MATCH (n:Price)
+RETURN CASE n.currency WHEN "DOLLAR" THEN "$" WHEN "EURO" THEN "€" ELSE "UNKNOWN" END AS symbol;
+```
+
+```plaintext copy=false
++-----------+
+| symbol    |
++-----------+
+| "$"       |
+| "€"       |
+| "UNKNOWN" |
++-----------+
 ```
 
 In generic form, you don't need to provide an expression whose value is compared
@@ -374,8 +411,22 @@ to predicates, but you can list multiple predicates and the first one that
 evaluates to true is matched:
 
 ```cypher
-MATCH (n)
-RETURN CASE WHEN n.height < 30 THEN "short" WHEN n.height > 300 THEN "tall" END;
+CREATE (:Tree {height: 20}), (:Tree {height: 150}), (:Tree {height: 320});
+```
+
+```cypher
+MATCH (n:Tree)
+RETURN n.height, CASE WHEN n.height < 30 THEN "short" WHEN n.height > 300 THEN "tall" END AS size;
+```
+
+```plaintext copy=false
++----------+----------+
+| n.height | size     |
++----------+----------+
+| 20       | "short"  |
+| 150      | Null     |
+| 320      | "tall"   |
++----------+----------+
 ```
 
 A `WHEN` predicate that evaluates to `null` counts as false, so its branch isn't
@@ -424,6 +475,22 @@ Pattern comprehension is a syntactic construct available in Cypher for creating 
 A pattern comprehension matches the specified pattern like a normal `MATCH` clause, with predicates like a normal `WHERE` clause,
 but yields a custom projection as specified.
 
+The examples in this section and in [list comprehension](#list-comprehension)
+use the following movie graph:
+
+```cypher
+CREATE (keanu:Person {name: 'Keanu Reeves'}),
+       (carrie:Person {name: 'Carrie-Anne Moss'}),
+       (matrix:Movie {title: 'The Matrix', released: 1999}),
+       (reloaded:Movie {title: 'The Matrix Reloaded', released: 2003}),
+       (wick:Movie {title: 'John Wick', released: 2014}),
+       (keanu)-[:ACTED_IN]->(matrix),
+       (keanu)-[:ACTED_IN]->(reloaded),
+       (keanu)-[:ACTED_IN]->(wick),
+       (carrie)-[:ACTED_IN]->(matrix),
+       (carrie)-[:ACTED_IN]->(reloaded);
+```
+
 For example, if you want to get person names along with the release years and titles of all the movies with `Matrix` in their title that they
 are related to the query would be:
 
@@ -434,7 +501,19 @@ RETURN n.name,
     [(n)-->(c:Movie) WHERE c.title CONTAINS 'Matrix' | c.title] AS titles;
 ```
 
-For example, the following query finds person names with more than 5 characters, treats them as `actors`, and extracts the titles and releases years
+```plaintext copy=false
++---------------------------------------+---------------------------------------+---------------------------------------+
+| n.name                                | years                                 | titles                                |
++---------------------------------------+---------------------------------------+---------------------------------------+
+| "John"                                | []                                    | []                                    |
+| "Johanna"                             | []                                    | []                                    |
+| "Anna"                                | []                                    | []                                    |
+| "Keanu Reeves"                        | [1999, 2003]                          | ["The Matrix", "The Matrix Reloaded"] |
+| "Carrie-Anne Moss"                    | [1999, 2003]                          | ["The Matrix", "The Matrix Reloaded"] |
++---------------------------------------+---------------------------------------+---------------------------------------+
+```
+
+For example, the following query finds person names with more than 5 characters, treats them as `actors`, and extracts the titles and release years
 of the movies they're linked to (provided those movies were released after the year 2000), then returns all this information as lists,
 alongside the corresponding actor's name.
 
@@ -446,6 +525,17 @@ WITH
     [(n)-->(m) WHERE m.released > 2000 | m.released] AS years
 RETURN actor.name, years, titles;
 ```
+
+```plaintext copy=false
++--------------------------------------+--------------------------------------+--------------------------------------+
+| actor.name                           | years                                | titles                               |
++--------------------------------------+--------------------------------------+--------------------------------------+
+| "Johanna"                            | []                                   | []                                   |
+| "Keanu Reeves"                       | [2003, 2014]                         | ["The Matrix Reloaded", "John Wick"] |
+| "Carrie-Anne Moss"                   | [2003]                               | ["The Matrix Reloaded"]              |
++--------------------------------------+--------------------------------------+--------------------------------------+
+```
+
 The whole predicate, including the `WHERE` keyword, is optional and may be omitted.
 
 Pattern comprehensions can be nested, for example `[(n)-->(m) | [(m)-->(x) | x.id]]` returns a list of lists.
@@ -461,6 +551,14 @@ WHERE single(x in [(n)-->(m) WHERE m.released > 2000 | m.title] WHERE true)
 RETURN n.name;
 ```
 
+```plaintext copy=false
++--------------------+
+| n.name             |
++--------------------+
+| "Carrie-Anne Moss" |
++--------------------+
+```
+
 ### Storing lists as properties
 It is possible to store homogeneous lists of simple values as properties.
 For example, the following query creates a list from the title properties of the Movie nodes connected to `Keanu Reeves`.
@@ -471,6 +569,14 @@ MATCH (keanu:Person {name: 'Keanu Reeves'})
 WITH keanu,[(keanu)-->(b:Movie) | b.title] AS movieTitles
 SET keanu.resume = movieTitles
 RETURN keanu.resume;
+```
+
+```plaintext copy=false
++----------------------------------------------------+
+| keanu.resume                                       |
++----------------------------------------------------+
+| ["The Matrix", "The Matrix Reloaded", "John Wick"] |
++----------------------------------------------------+
 ```
 
 It is not, however, possible to store heterogeneous lists as properties.
@@ -574,13 +680,19 @@ If the list itself is `null`, the result is `null`.
 
 4. **Extracting node properties:**
 
-   Assuming a graph where `Person` nodes are connected to `Movie` nodes with an `ACTED_IN` relationship, to retrieve the titles of movies released after the year 2000 that a person named 'Alice' acted in:
+   On the movie graph from [pattern comprehension](#pattern-comprehension), to retrieve the titles of movies released after the year 2000 that Keanu Reeves acted in:
 
    ```cypher
-   MATCH (alice:Person {name: 'Alice'})-[:ACTED_IN]->(movie:Movie)
+   MATCH (keanu:Person {name: 'Keanu Reeves'})-[:ACTED_IN]->(movie:Movie)
    RETURN [m IN collect(movie) WHERE m.released > 2000 | m.title] AS recentMovies;
    ```
 
-   **Result:** A list of movie titles released after 2000 that 'Alice' acted in.
+   ```plaintext copy=false
+   +--------------------------------------+
+   | recentMovies                         |
+   +--------------------------------------+
+   | ["The Matrix Reloaded", "John Wick"] |
+   +--------------------------------------+
+   ```
 
 <CommunityLinks/>
