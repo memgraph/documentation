@@ -1,0 +1,228 @@
+---
+title: Query metadata
+description: Read query statistics, notifications and query timings from the metadata Memgraph sends with each query result over Bolt.
+---
+
+import { Callout } from 'nextra/components'
+
+# Query metadata
+
+Bolt protocol specifies additional data that can be sent along with the
+requested results. Such data is called metadata, and drivers expose it in the
+result summary. The metadata Memgraph sends includes:
+
+- [query statistics](#query-statistics), under the `stats` key
+- [notifications](#notifications), under the `notifications` key
+- [query timings](#query-timings), under the `t_first`, `t_last`,
+  `parsing_time`, `planning_time` and `plan_execution_time` keys
+
+## Query statistics
+
+Query statistics are sent whenever a user executes a query that affect data in
+any way. In other words, Memgraph tracks the quantity of these changes
+throughout the query execution and reports it back to the user.
+
+The structure of statistics is a map of string keys and integer values. Data
+that is being tracked:
+
+ - `nodes-created`
+ - `nodes-deleted`
+ - `relationships-created`
+ - `relationships-deleted`
+ - `labels-added`
+ - `labels-removed`
+ - `properties-set`
+
+This data will refer only to the changes done by the query, thus changes made in
+triggers will not affect these values.
+
+`labels-added` and `labels-removed` count only labels that change. Adding a
+label the node already has, or removing a label it doesn't have, counts
+nothing. Before Memgraph 3.16, `SET` didn't count the labels it added, and
+`REMOVE` counted every label it named.
+
+<Callout type="warning"> 
+
+Differences compared to triggers
+
+It is possible that after executing a query some of these counters are not
+zero, however the regarding triggers are not triggered. The reason for that is
+triggers are only  triggered when there is a difference between the starting
+and ending state, while the counters are also counting the not permanent
+changes.
+
+For example if the query creates and deletes nodes like
+`CREATE (n) DELETE n;`, then it leaves Memgraph in the same state as before.
+The value will be 1 for both `nodes-created` and `nodes-deleted`, but the
+triggers will not be triggered since there is no difference between in
+states before and after the query is executed.
+
+</Callout>
+
+## Notifications
+
+Notifications will be sent whether we want to confirm the results of query or
+want to notify the user about possible wrong usage. Every notification is
+represented as a dictionary with these possible values:
+
+Key|Value Type
+:-:|:-:
+severity|String|/
+code|String|/
+title|String|/
+description|String|/
+
+In order to enable users to handle these notifications however they see fit, we
+will introduce possible values for severity and code notifications attributes.
+Title and description values will depend on query and the query values and
+should be used only as messages.
+
+### Severity
+
+ - `INFO`
+ - `WARNING`
+
+### Code
+
+- `CreateConstraint`
+- `CreateIndex`
+- `CreateStream`
+- `CheckStream`
+- `CreateTrigger`
+- `DeprecatedQuery`
+- `DropConstraint`
+- `DropReplica`
+- `DropIndex`
+- `DropStream`
+- `DropTrigger`
+- `ConstraintAlreadyExists`
+- `IndexAlreadyExists`
+- `LoadCSVTip`
+- `IndexDoesNotExist`
+- `ConstraintDoesNotExist`
+- `PlanHinting`
+- `RegisterReplica`
+- `RegisterReplicationInstance`
+- `AddCoordinatorInstance`
+- `RemoveCoordinatorInstance`
+- `UpdateConfig`
+- `UnregisterInstance`
+- `DemoteInstanceToReplica`
+- `ReconcileClusterState`
+- `YieldLeadership`
+- `LeaderNotReachable`
+- `ReplicationLagUnavailable`
+- `ReplicaPortWarning`
+- `SetReplica`
+- `SyncReplicationFailure`
+- `StartStream`
+- `StartAllStreams`
+- `StopStream`
+- `StopAllStreams`
+- `EnableTTL`
+- `DisableTTL`
+- `StopTTL`
+- `ParallelExecutionFallback`
+- `ReloadSSL`
+- `IndexConstraintNameIgnored`
+- `CreateUser`
+- `CreateRole`
+
+### Commit-time notifications
+
+Most notifications are produced while the query is being executed, but a
+notification can also be produced by the commit itself. The
+`SyncReplicationFailure` notification is reported when a transaction committed
+on the MAIN instance but couldn't be replicated to every SYNC replica.
+
+Because it is produced by the commit, it is delivered:
+
+- in the summary of the last query of an implicit (autocommit) transaction, and
+- in the summary of the explicit `COMMIT` query, when you manage transactions
+  yourself.
+
+```
+{
+  "severity": "WARNING",
+  "code": "SyncReplicationFailure",
+  "title": "Failed to replicate to SYNC replica 'instance_1': replica is not reachable or not in sync with the main. Replica will be recovered automatically. Transaction is still committed on the main instance and other alive replicas. Check the status of the replicas using 'SHOW REPLICAS' query.",
+  "description": ""
+}
+```
+
+<Callout type="info">
+
+A `SyncReplicationFailure` notification means the write **succeeded**. When a
+transaction is actually rolled back everywhere, which happens when a
+STRICT_SYNC replica can't confirm it, Memgraph raises a `ReplicationException`
+instead. For details, see [replication
+errors](/database/help-center/errors/replication#error-4).
+
+</Callout>
+
+## Query timings
+
+Memgraph reports how long the server spent on each query in the standard Bolt
+timing keys, so drivers can show it in the result summary. Both values are
+measured on the server, from when Memgraph receives the request to when it
+replies, in whole milliseconds. A value under 1 ms is reported as `0`.
+
+| Key | Sent in | What it measures |
+|---|---|---|
+| `t_first` | The reply to the query (`RUN`) | Time from receiving the query until its result is ready for the client to fetch, including parsing and planning. |
+| `t_last` | The summary that ends the result (the last `PULL` or `DISCARD` reply) | Time Memgraph spent producing and sending the records. |
+
+Memgraph produces records only when the client fetches them, so query
+execution counts toward `t_last`, not `t_first`. In more detail:
+
+- **Several batches:** `t_last` is the total over all of them, without the
+  time the client spends between batches.
+- **[Implicit (autocommit) transaction](/database/fundamentals/transactions):** `t_last`
+  also includes the commit.
+- **Unfinished result:** if the query fails while records are fetched, or the
+  client sends a Bolt `RESET` before fetching the whole result, no `t_last` is
+  sent.
+- **Bolt version before 3:** the connection gets the same values under
+  `result_available_after` and `result_consumed_after`.
+
+The summary that ends the result also carries Memgraph's own breakdown of the
+query: `parsing_time`, `planning_time` and `plan_execution_time`, in seconds as
+floating-point numbers. These are the values
+[mgconsole](/database/getting-started/cli#query-execution-time) prints with
+`-verbose_execution_info=true`. Drivers that expose only the standard summary
+fields don't show them.
+
+With the Neo4j Python driver, `t_first` and `t_last` are
+`result_available_after` and `result_consumed_after` on the summary, and
+Memgraph's own keys are in `summary.metadata`:
+
+```python
+from neo4j import GraphDatabase
+
+URI = "bolt://localhost:7687"
+AUTH = ("", "")
+
+with GraphDatabase.driver(URI, auth=AUTH) as client:
+    records, summary, keys = client.execute_query(
+        "UNWIND range(1, 100000) AS i RETURN i;",
+        database_="memgraph",
+    )
+
+    # Standard Bolt timings, in milliseconds
+    print("Available after:", summary.result_available_after, "ms")
+    print("Consumed after:", summary.result_consumed_after, "ms")
+
+    # Memgraph's own breakdown, in seconds
+    print("Plan execution:", summary.metadata["plan_execution_time"], "s")
+```
+
+The values depend on the machine. One run printed:
+
+```plaintext copy=false
+Available after: 1 ms
+Consumed after: 5 ms
+Plan execution: 0.004988293000000001 s
+```
+
+Before Memgraph 3.16, Memgraph didn't send `t_first` and `t_last`, so drivers
+showed no server timing for them (`None` in the Python driver).
