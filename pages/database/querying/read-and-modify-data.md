@@ -494,7 +494,7 @@ SET h.details.age = 21;
 If the map property does not exist beforehand, it will be created as an empty map with the nested properties placed inside.
 There are certain schema guarantees — you cannot modify a nested property if the parent property exists and is not of type `Map`.
 
-For more information, read the [guide on setting nested properties](/querying/clauses/set#9-setting-nested-properties)
+For more information, read the [guide on setting nested properties](/database/querying/clauses/set#9-setting-nested-properties)
 
 #### Removing a nested property
 
@@ -509,7 +509,7 @@ REMOVE h.details.age;
 If the leaf property does not exist, the command will not raise an exception.
 However, if the parent property maps do not exist, the query will result in a runtime exception.
 
-For more information, read the [guide on removing nested properties](/querying/clauses/set#10-removing-nested-properties)
+For more information, read the [guide on removing nested properties](/database/querying/clauses/set#10-removing-nested-properties)
 
 #### Bulk update
 

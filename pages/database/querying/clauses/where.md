@@ -173,7 +173,7 @@ RETURN p.name
 ORDER BY p.name;
 ```
 
-The [`exists()` function](/querying/functions#pattern-functions) is not limited to `WHERE`. See [where
+The [`exists()` function](/database/querying/functions#pattern-functions) is not limited to `WHERE`. See [where
 you can use a subquery
 expression](/database/querying/subquery-expressions#where-you-can-use-a-subquery-expression).
 
