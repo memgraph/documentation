@@ -356,6 +356,57 @@ used, the trigger will execute its statements as part of that transaction before
 it's committed. If the `AFTER COMMIT` option is used, the trigger will execute
 its statements asynchronously after that transaction is committed.
 
+The phase also decides what happens when one of the trigger's statements raises
+an error:
+
+- **`BEFORE COMMIT`:** the whole transaction rolls back, including the changes
+  that activated the trigger. The client gets an error that names the trigger.
+  In an [explicit transaction](/database/fundamentals/transactions#explicit-transactions),
+  the error comes from `COMMIT`.
+- **`AFTER COMMIT`:** the committed changes stay, and only the trigger's own
+  changes are rolled back. The client doesn't get an error. Memgraph
+  [logs](/database/database-management/logs) a warning that starts with
+  `Trigger '<name>' failed`.
+
+The same happens when the trigger's changes violate an existence or uniqueness
+[constraint](/database/fundamentals/constraints), except that the `BEFORE COMMIT` error
+names the constraint instead of the trigger.
+
+In the `IN_MEMORY_ANALYTICAL` storage mode,
+[nothing is rolled back](/database/fundamentals/storage-memory-usage#implications):
+changes made before the error stay in both phases.
+
+For example, this trigger converts the `shipped` string of each new node to a
+date:
+
+```cypher
+CREATE TRIGGER parseShippingDate
+ON () CREATE BEFORE COMMIT EXECUTE
+UNWIND createdVertices AS order
+SET order.shippedOn = date(order.shipped);
+```
+
+If the string isn't a valid date, the transaction fails and the node isn't
+created:
+
+```cypher invalid
+CREATE (:Order {id: 1, shipped: "tomorrow"});
+```
+
+The error message starts with the lines below, followed by the accepted date
+formats:
+
+```plaintext copy=false
+Trigger 'parseShippingDate' caused the transaction to fail.
+Exception: Invalid year in the string.
+```
+
+Drop the trigger when you're done with the example:
+
+```cypher
+DROP TRIGGER parseShippingDate;
+```
+
 ### Execute statements
 
 A trigger can execute any valid openCypher query. No specific constraints are
