@@ -103,6 +103,33 @@ Output:
 +--------------------------------------+
 ```
 
+To choose the label when the query runs, write `$(expression)`, where the
+expression returns a label name or a list of names. You can mix it with labels
+written in the query, such as `SET c:$(label):Visited`. Available since
+Memgraph 3.16.
+
+The value must be a non-empty string or a list of them, as for [dynamic labels
+in `CREATE`](/database/querying/clauses/create#14-creating-node-labels-dynamically).
+Unlike in `CREATE`, the expression can read the node itself, such as
+`SET c:$(c.type)`.
+
+```cypher
+MATCH (c {name: 'France'})
+WITH c, 'Republic' AS label
+SET c:$(label)
+RETURN labels(c);
+```
+
+Output:
+
+```plaintext copy=false
++-------------------------+
+| labels(c)               |
++-------------------------+
+| ["Country", "Republic"] |
++-------------------------+
+```
+
 ## 4. Update a property
 
 The `SET` clause can be used to update the value or type of a property on a node or relationship:

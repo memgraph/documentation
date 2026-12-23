@@ -84,6 +84,31 @@ Output:
 +--------------------------------------------------------------------------------------------+
 ```
 
+To choose the label when the query runs, write `$(expression)`, where the
+expression returns a label name or a list of names. Available since Memgraph
+3.16.
+
+The value must be a non-empty string or a list of them, as for [dynamic labels
+in `CREATE`](/database/querying/clauses/create#14-creating-node-labels-dynamically).
+The expression can read the node itself, such as `REMOVE n:$(n.type)`.
+
+```cypher
+MATCH (n {name: 'Germany'})
+WITH n, 'Country' AS label
+REMOVE n:$(label)
+RETURN n;
+```
+
+Output:
+
+```plaintext copy=false
++------------------------------------------------------------------------------------+
+| n                                                                                  |
++------------------------------------------------------------------------------------+
+| ({continent: "Europe", language: "German", name: "Germany", population: 83000000}) |
++------------------------------------------------------------------------------------+
+```
+
 ## Dataset queries
 
 We encourage you to try out the examples by yourself.

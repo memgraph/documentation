@@ -18,6 +18,7 @@ The `MATCH` clause is used to obtain data from the database by matching it to a 
     1.6. [Get nodes with any label](#16-get-nodes-with-any-label) <br />
     1.7. [Combine label expressions](#17-combine-label-expressions) <br />
     1.8. [Label expressions in expressions](#18-label-expressions-in-expressions) <br />
+    1.9. [Get nodes with labels from an expression](#19-get-nodes-with-labels-from-an-expression) <br />
 2. [Matching relationships](#2-matching-relationships) <br />
     2.1. [Get all related nodes](#21-get-all-related-nodes) <br />
     2.2. [Get related nodes with a label](#22-get-related-nodes-with-a-label) <br />
@@ -305,6 +306,88 @@ In a list comprehension, the last `|` is the projection. `[x IN list WHERE x:A|B
 projects `B`. Write `[x IN list WHERE x:(A|B)]` to filter on the disjunction.
 
 </Callout>
+
+### 1.9. Get nodes with labels from an expression
+
+To choose the labels to match when the query runs, write `$(expression)` in
+place of a label, as in [`CREATE`](/database/querying/clauses/create#14-creating-node-labels-dynamically).
+The expression returns a label name or a list of names, and Memgraph evaluates
+it on each row. Available since Memgraph 3.16.
+
+```cypher
+WITH 'City' AS label
+MATCH (n:$(label))
+RETURN n.name AS name ORDER BY name;
+```
+
+Output:
+
+```plaintext copy=false
++----------+
+| name     |
++----------+
+| "Berlin" |
+| "Paris"  |
++----------+
+```
+
+A list matches nodes that have every label in it, and so does
+`$all(expression)`. `$any(expression)` matches nodes that have at least one of
+the labels:
+
+```cypher
+MATCH (n:$any(['City', 'Employee']))
+RETURN n.name AS name ORDER BY name;
+```
+
+Output:
+
+```plaintext copy=false
++----------+
+| name     |
++----------+
+| "Berlin" |
+| "John"   |
+| "Paris"  |
++----------+
+```
+
+A label test in an expression, as in [section 1.8](#18-label-expressions-in-expressions),
+also takes a dynamic label:
+
+```cypher
+UNWIND ['City', 'Person'] AS label
+MATCH (n)
+WHERE n:$(label)
+RETURN label, count(n) AS nodes ORDER BY label;
+```
+
+Output:
+
+```plaintext copy=false
++----------+----------+
+| label    | nodes    |
++----------+----------+
+| "City"   | 2        |
+| "Person" | 3        |
++----------+----------+
+```
+
+A dynamic label combines with fixed labels and the operators `&`, `|` and `!`,
+such as `(n:Person&!$(label))`. A dynamic label doesn't use an index: with
+only dynamic labels, Memgraph scans every node. If the pattern also has a fixed
+label, such as `(n:Person:$(label))`, Memgraph uses an index on the fixed label,
+if there is one, and checks the dynamic labels on each node it finds.
+
+The expression can read the node it tests, such as `MATCH (n:$(n.type))`, which
+matches nodes whose `type` property names one of their labels. On a node
+without that property the expression returns `null`, which raises an error, so
+give a default with `coalesce()`: `MATCH (n:$(coalesce(n.type, 'Unknown')))`.
+Its value follows the rules for [dynamic labels in
+`CREATE`](/database/querying/clauses/create#14-creating-node-labels-dynamically): any
+value other than a non-empty string or a list of them, including `null`, raises
+an error. A property written without `$()`, such as `n:row.type`, names a label
+only in `CREATE`, `SET` and `REMOVE`. To match it, write `n:$(row.type)`.
 
 ## 2. Matching relationships
 

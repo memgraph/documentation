@@ -120,25 +120,119 @@ Output:
 
 ### 1.4. Creating node labels dynamically
 
-Node labels can be created dynamically from variable values. The functionality only works with CREATE.
-Matching and merging of dynamic node labels is not supported since query plan and scanning indices are created upfront.
+To choose a node's labels when the query runs, write `$(expression)` in place
+of a label. A label named this way is a **dynamic label**. The expression can
+be a variable, a property or a function result, and it must return a string or
+a list of strings.
+
+Memgraph evaluates the expression on each row and adds each name as a label.
+Available since Memgraph 3.16.
 
 ```cypher
-WITH {label_value: "Label"} as x
-CREATE (n:x.label_value) RETURN n;
+WITH 'Country' AS label
+CREATE (n:$(label))
+RETURN n;
 ```
 
 Output:
-```nocopy
+
+```plaintext copy=false
 +------------+
 | n          |
 +------------+
-| (:Label)   |
+| (:Country) |
 +------------+
 ```
 
-This functionality can especially be useful when importing data from CSV or other sources, since at that point you can inject the arbitrary labels
-into the graph.
+This is useful when you import data whose labels come from the input, such as
+a column of a CSV file. You can mix dynamic labels with labels written in the
+query, in any order, and a list adds several labels at once:
+
+```cypher
+UNWIND [{name: 'Paris', types: ['City', 'Capital']}, {name: 'Lyon', types: ['City']}] AS row
+CREATE (n:Place:$(row.types) {name: row.name})
+RETURN n;
+```
+
+Output:
+
+```plaintext copy=false
++---------------------------------------+
+| n                                     |
++---------------------------------------+
+| (:Place:City:Capital {name: "Paris"}) |
+| (:Place:City {name: "Lyon"})          |
++---------------------------------------+
+```
+
+A property of a variable, written without `$()`, also names a label:
+
+```cypher
+WITH {type: 'Region'} AS row
+CREATE (n:row.type)
+RETURN n;
+```
+
+Output:
+
+```plaintext copy=false
++-----------+
+| n         |
++-----------+
+| (:Region) |
++-----------+
+```
+
+A [label parameter](/database/querying/expressions#label-parameterization) such as
+`:$label` is not a dynamic label: Memgraph fills it in before the query runs,
+as if the label were written in the query. To use a parameter inside a dynamic
+label, write `$($label)`.
+
+A name given twice adds the label once, and an empty list adds no label. Any
+value other than a string or a list of strings, including `null`, raises an
+error:
+
+```cypher invalid
+CREATE (n:$(42));
+```
+
+```plaintext copy=false
+A dynamic label must be a STRING or a LIST of STRINGs, got int.
+```
+
+An empty string raises the `A dynamic label must not be empty.` error. Before
+Memgraph 3.16, an empty string from a property such as `row.type` created a
+label with an empty name.
+
+The expression can't read the node that `CREATE` is creating, the
+relationship that leads to it or the path the pattern names. It can read a node
+created earlier in the same pattern. Compute the label in an earlier clause
+instead:
+
+```cypher invalid
+CREATE (n:$(n.type));
+```
+
+```plaintext copy=false
+A dynamic label in CREATE or MERGE cannot read 'n', which the pattern writes with the label or after it. Compute the label in an earlier clause, as in: WITH 'Admin' AS label CREATE (n:$(label)).
+```
+
+`$all(expression)` is another way to write `$(expression)`. `$any(expression)`
+raises an error in `CREATE` and `MERGE`, because a new node needs every label.
+
+The [`SET`](/database/querying/clauses/set#3-setting-node-labels) and
+[`REMOVE`](/database/querying/clauses/remove#2-removing-a-label) clauses accept dynamic
+labels in the `$(expression)` form. If the node is `null`, as after an
+`OPTIONAL MATCH` that found nothing, a `null` or empty name raises no error in
+`SET` or `REMOVE`, and nothing is written.
+
+[`MERGE`](/database/querying/clauses/merge#11-merging-nodes-with-labels) writes dynamic
+labels as `CREATE` does, and `MATCH` and `WHERE` can [match
+them](/database/querying/clauses/match#19-get-nodes-with-labels-from-an-expression).
+
+In Memgraph Enterprise, with [label-based access
+control](/database/database-management/authentication-and-authorization/role-based-access-control#permission-requirements-per-operation),
+a dynamic label needs the same permissions as a label written in the query.
 
 ## 2. Creating relationships
 
