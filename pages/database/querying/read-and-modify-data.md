@@ -113,7 +113,7 @@ MATCH (n:Person) WHERE n.name =~ ".*son$" RETURN n;
 
 The pattern must match the whole string. For the syntax, inline flags such as
 `(?i)`, and what changed in Memgraph 3.16, see
-[regular expressions](/querying/clauses/where#3-regular-expressions).
+[regular expressions](/database/querying/clauses/where#3-regular-expressions).
 
 ## RETURN
 
