@@ -1,0 +1,20 @@
+export default {
+  "authentication-and-authorization": "Authentication and authorization",
+  "backup-and-restore": "Backup and restore",
+  "clustering": "Clustering",
+  "configuration": "Configuration",
+  "debugging": "Debugging",
+  "enterprise-license": "Enterprise license",
+  "logs": "Logs",
+  "monitoring": "Monitoring",
+  "grafana-dashboards-and-alerts": "Grafana dashboards and alerts",
+  "multi-tenancy": "Multi-tenancy",
+  "tenant-profiles": "Tenant profiles",
+  "query-metadata": "Query metadata",
+  "server-side-descriptions": "Server-side descriptions",
+  "server-side-parameters": "Server-side parameters",
+  "server-stats": "Server stats",
+  "ssl-encryption": "SSL encryption",
+  "system-configuration": "System configuration",
+  "upgrades": "Upgrades"
+}
