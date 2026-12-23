@@ -90,7 +90,7 @@ Output:
 To choose the property to remove when the query runs, write its name as a
 string expression in square brackets: `REMOVE n[key]`. Memgraph evaluates the
 key on each row, and the key follows the same rules as a [dynamic key in
-`SET`](/querying/clauses/set#11-set-a-property-with-a-dynamic-key). Available
+`SET`](/database/querying/clauses/set#11-set-a-property-with-a-dynamic-key). Available
 since Memgraph 3.16.
 
 ```cypher

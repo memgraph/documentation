@@ -344,14 +344,14 @@ An empty string raises the `A dynamic property key must not be empty.` error.
 
 Setting a property to `null` with a dynamic key removes it, as with `c.key`. In
 Memgraph Enterprise, [property-based access
-control](/database-management/authentication-and-authorization/role-based-access-control#property-based-access-control)
+control](/database/database-management/authentication-and-authorization/role-based-access-control#property-based-access-control)
 checks the `SET PROPERTY` permission on the property the key names.
 
 A dynamic key names a top-level property only. To set a [nested
 property](#9-setting-nested-properties), use the dot form (`c.details.age`).
 
 To remove a property with a dynamic key, see the [`REMOVE`
-clause](/querying/clauses/remove#3-remove-a-property-with-a-dynamic-key).
+clause](/database/querying/clauses/remove#3-remove-a-property-with-a-dynamic-key).
 
 ## Dataset queries
 
