@@ -53,6 +53,9 @@ The file has two top-level sections:
 }
 ```
 
+An optional `_comment` string is allowed at the top level and on each graph for
+free-text notes; it is ignored at load.
+
 ## A minimal schema
 
 The smallest useful file is one connector and one vertex: a label mapped to a
@@ -143,11 +146,15 @@ Every `connection` field is optional; supply what a given backend needs:
 | `path`             | File-backed backends (DuckDB). |
 | `sslRootCert`      | PEM bundle of CA certificates to trust instead of the system roots (PostgreSQL). |
 | `trustServerCertificate` | Encrypt without verifying the server's certificate (PostgreSQL). Mutually exclusive with `sslRootCert`. |
+| `warehouse` / `role` | Snowflake session context. Each falls back to its `SNOWFLAKE_*` environment variable when omitted. |
+| `private_key_path` / `token` | Snowflake key-pair or token authentication instead of a password. Each falls back to its `SNOWFLAKE_*` environment variable when omitted. |
+| `tenant_id` / `client_id` / `client_secret` | Microsoft Fabric service-principal authentication. Each falls back to its `FABRIC_*` environment variable when omitted. |
 | `language`         | Default [query language](/memgraph-zero/memgql/reference#query-languages) (`gql` / `cypher`) for `USE <graph>` queries whose graph maps to this connector. |
+| `maxInListSize`    | Most join-key values sent to this backend in one [piped](/memgraph-zero/memgql/multiple-graphs#piping-fetching-only-what-joins) cross-backend join; the same as `ADD CONNECTOR … OPTIONS '{"max_in_list_size": N}'`. |
 
 **Supported `type` values:** `memgraph`, `neo4j`, `postgres` (`postgresql`),
 `mysql`, `sqlserver`, `oracle`, `duckdb`, `iceberg`, `iceberg-direct`,
-`clickhouse`, `pinot`, `snowflake`, `mongodb`, `fabric`, `hana`.
+`clickhouse`, `pinot`, `snowflake`, `mongodb`, `fabric`, `hana`, `redshift`.
 
 For PostgreSQL, the TLS **mode** stays in the URI (`sslmode=`), where libpq
 users expect it; `sslRootCert` / `trustServerCertificate` declare what a URI
@@ -192,14 +199,65 @@ runtime and persists it back to this file; `EXPORT SCHEMA` round-trips it.
 }
 ```
 
+### Discovered native schema
+
+A Memgraph or Neo4j connector already knows its own labels, relationship types
+and properties, so a graph does not have to repeat them. List the connector
+under `discover` and its schema is read at boot and on `REFRESH SCHEMA`:
+every node type becomes a vertex, with the label set spelled `A:B` and the
+introspected properties as attributes, and every relationship type becomes one
+edge per `(type, start labels, end labels)` pair.
+
+```json
+{
+  "name": "shop",
+  "accessMode": "readOnly",
+  "discover": ["mg"],
+  "vertices": [
+    {
+      "label": "Item",
+      "mappedTableSource": { "connector": "pg", "table": "item", "metaFields": { "id": "item_key" } },
+      "attributes": [{ "name": "sku" }]
+    }
+  ],
+  "edges": [
+    {
+      "label": "catalogEntry",
+      "from": "Item",
+      "to": "CAT:Product",
+      "mappedJoinSource": { "fromKey": "sku", "toKey": "sku" }
+    }
+  ]
+}
+```
+
+What the graph declares itself wins: a declared vertex (matched by its label
+set) keeps its attributes and renames, and a declared relationship type keeps
+exactly its declared pairs, so declaring an element is how you restrict or
+refine what discovery exposes. An edge may name a vertex that is discovered
+later, as above, as long as exactly one connector is discovered from. `EXPORT
+SCHEMA` and the persisted file write the `discover` entry back, not the
+discovered elements. Memgraph must run with `--schema-info-enabled`;
+`discover` is refused on a relational connector (declare the tables, or draft
+them with `GENERATE MAPPING FOR CONNECTOR`).
+
 ### Vertices
 
 A vertex maps a **label** to a backend source. Exactly one source kind is set:
 
 - **`mappedTableSource`**: a relational table (PostgreSQL, MySQL, Oracle,
   SQL Server, DuckDB, ClickHouse, Iceberg). Rows become nodes.
+- **`mappedQuerySource`**: a read-only `SELECT` on a relational connector,
+  used in place of a table (see [A query as the source](#a-query-as-the-source)).
 - **`mappedGraphSource`**: a native graph backend (Memgraph / Neo4j). Queries
-  pass through as Cypher; only the connector is declared.
+  pass through as Cypher; only the connector is declared, plus `label` when
+  the backend stores the element under another name.
+
+A vertex may also add a **`mappedContentSource`** on top of either one, to read
+some of its properties from a table in another connector (see
+[Content in another connector](#content-in-another-connector)), or a
+**`linkKey`**, to declare the same entity in several connectors (see
+[One vertex in several connectors](#one-vertex-in-several-connectors)).
 
 ```json
 {
@@ -278,21 +336,223 @@ start from one table, so on a shared label both are refused with a pointer to
 the identifying label. A label no mapping carries together with the others
 matches nothing.
 
+A **native** node type that carries several labels is one vertex spelled with
+a colon, `"label": "CAT:Product"`, and written backticked in GQL
+(`` MATCH (p:`CAT:Product`) ``). Each member label routes as well:
+`MATCH (p:CAT)` reads every `CAT` node whatever its other labels,
+`` MATCH (p:CAT&`Product`) `` and Cypher's `MATCH (p:CAT:Product)` reach the
+same vertex, and a backticked `` :`CAT:Product` `` in a `CYPHER` passthrough is
+sent to the backend as the label conjunction `:CAT:Product`. This is also the
+spelling [schema discovery](#discovered-native-schema) produces.
+
 | Field | Source kind | Description |
 |-------|-------------|-------------|
-| `label` / `labels` | both | The node label, or a list of labels whose first entry identifies the mapping (unique per graph) and whose others may be shared with other mappings. |
+| `label` / `labels` | both | The node label, or a list of labels whose first entry identifies the mapping (unique per graph, unless every declaration names a `linkKey`) and whose others may be shared with other mappings. |
 | `mappedTableSource.connector` | relational | Connector name (alias `catalog`). |
 | `mappedTableSource.schema`    | relational | Optional middle namespace (PostgreSQL schema, etc.). |
 | `mappedTableSource.database`  | relational | Optional outer namespace for backends with three-part names; on SQL Server it renders `database.schema.table`, so one connection can reach views in other databases. |
 | `mappedTableSource.table`     | relational | The backing table or view. |
 | `mappedTableSource.metaFields.id` | relational | Primary-key column, or a list of columns for a composite key (`["region", "order_no"]`); the node's identity and the join key for edges. Each column is also exposed as a property, so `RETURN n` includes it and `n.<id_column>` reads it by name. |
+| `mappedQuerySource.connector` | query       | Connector name (alias `catalog`). |
+| `mappedQuerySource.query`     | query       | One read-only `SELECT` (a leading `WITH` is allowed) in the backend's own dialect, without a trailing `;`. |
+| `mappedQuerySource.metaFields.id` | query   | Column(s) of the query's result identifying a row, as for a table. |
 | `mappedGraphSource.connector` | native      | Connector name (Memgraph / Neo4j); the query passes through as Cypher. |
+| `mappedGraphSource.label`     | native      | Optional backend label (on an edge, backend relationship type) exposed under this element's `label`. Queries use the exposed name, MemGQL rewrites it for the backend, and returned nodes and relationships carry the exposed name. Two elements cannot share a backend name. Not renamed: strings a query computes from names (`labels(n)`, `type(r)`), the extra labels of a multi-label vertex, and property keys. |
+| `mappedContentSource`         | either      | Optional second source for some of the vertex's properties; see [Content in another connector](#content-in-another-connector). |
+| `linkKey`                     | either      | Optional property identifying the same entity in every connector that declares this label; see [One vertex in several connectors](#one-vertex-in-several-connectors). |
+| `attributes`                  | either      | The properties the vertex exposes; see [Attributes](#attributes). |
+
+#### A query as the source
+
+When a node is better described by a query than by a table (rows joined,
+filtered or aggregated on the source, the way you would define a view if you
+could create one there), give the `SELECT` itself as a `mappedQuerySource`:
+
+```json
+{
+  "label": "Bestseller",
+  "mappedQuerySource": {
+    "connector": "shop",
+    "query": "SELECT b.isbn, b.title, SUM(l.qty) AS copies_sold FROM books b JOIN order_lines l ON l.isbn = b.isbn GROUP BY b.isbn, b.title HAVING SUM(l.qty) >= 100",
+    "metaFields": { "id": "isbn" }
+  },
+  "attributes": [
+    { "name": "isbn" },
+    { "name": "title" },
+    { "name": "copiesSold", "column": "copies_sold" }
+  ]
+}
+```
+
+Every read wraps the query as a derived table, `FROM (<query>) b`, and puts
+the filters and projection of the GQL query on that outer `SELECT`, so
+`MATCH (b:Bestseller) WHERE b.copiesSold > 500 RETURN b.title` is one statement
+on the backend. MemGQL passes the query text through unchanged.
+
+- `metaFields.id` (and on an edge, `from` / `to`) name columns of the query's
+  result. The result has no primary key, so keep those columns unique, as you
+  would for a view.
+- Attributes work as on a table. A query-backed label takes part in
+  `mappedJoinSource` edges like any other, and an edge can be query-backed too.
+- Query-backed labels and relationship types are read-only: `INSERT` and
+  `DELETE` on them return an error. `EXPORT SCHEMA` returns the query
+  unchanged; `GENERATE MAPPING` never produces one.
+- Available on the SQL connectors: PostgreSQL, MySQL, Oracle, SQL Server,
+  Fabric, DuckDB, ClickHouse, Pinot, Snowflake, SAP HANA, Redshift and Iceberg
+  through Trino. MongoDB, `iceberg-direct`, Memgraph and Neo4j refuse it when
+  the schema loads.
+
+#### Content in another connector
+
+A vertex can keep its identity, edges and a few frequently read properties in
+one connector while its bulky properties (long text, documents, payloads) live
+in a table in **another** connector, keyed by the same value. Queries still see
+one vertex with every property.
+
+```json
+{
+  "label": "Ticket",
+  "mappedGraphSource": { "connector": "mg" },
+  "attributes": [
+    { "name": "ticketId" },
+    { "name": "priority" }
+  ],
+  "mappedContentSource": {
+    "connector": "pg",
+    "table": "ticket_content",
+    "key": "ticketId",
+    "keyColumn": "ticket_id",
+    "attributes": [
+      { "name": "subject" },
+      { "name": "description", "column": "body" }
+    ]
+  }
+}
+```
+
+```gql
+MATCH (t:Ticket)-[:ASSIGNED_TO]->(a:Agent)
+WHERE t.subject CONTAINS 'login'
+RETURN t.ticketId, t.description, a.name;
+```
+
+The content table is read only when a query filters on or returns one of its
+properties. MemGQL then joins it in by `key`, fetching the matching rows in one
+batch: a filter on a content property is evaluated in the content connector
+first, and a plain projection is read after the traversal for exactly the
+vertices it found. A query that touches no content property never reaches the
+content connector.
+
+| `mappedContentSource` key | Required | Description |
+|---------------------------|----------|-------------|
+| `connector`  | yes | A **relational** or **MongoDB** connector, different from the vertex's own. |
+| `schema`     | no  | Middle namespace of the content table. |
+| `table`      | yes | The content table. |
+| `key`        | yes | A **property** declared in the vertex's own `attributes`; its value finds the content row. |
+| `keyColumn`  | no  | The **column** in the content table that holds the `key` value. Defaults to `key`. |
+| `attributes` | yes | The properties read from the content table, declared like [Attributes](#attributes); `column` and `path` refer to the content table. |
+
+**Rules and limits** (each is refused with a message saying what to write
+instead):
+
+- Each property has exactly one home: a name may not appear both in the
+  vertex's `attributes` and in the content `attributes`, and the `key` is
+  declared only on the vertex.
+- The content connector must be relational or MongoDB and differ from the vertex's
+  connector. Content in the same connector is just more attributes.
+- A query that reads content properties must be a single `MATCH … RETURN`: no
+  `WITH`, `UNWIND`, `CALL`, `UNION` or `RETURN *`, and `OPTIONAL MATCH` may not
+  bind the vertex whose content is read.
+
+#### One vertex in several connectors
+
+The same entity often lives in more than one database: a book is in the
+catalog graph, in the reviews graph, and in the sales warehouse, each time
+with its own properties and relationships. Declare the label **once per
+connector**, and give every declaration the same **`linkKey`**: the property
+whose value says "this is the same book everywhere".
+
+```
+  Memgraph "catalog"           Memgraph "reviews"           Redshift "warehouse"
+ ┌────────────────────────┐   ┌────────────────────────┐   ┌────────────────────────┐
+ │ (:Book                 │   │ (:Book                 │   │ books                  │
+ │   isbn:  "978-0441…"   │   │   isbn: "978-0441…"    │   │   isbn:  '978-0441…'   │
+ │   title: "Dune")       │   │   avgRating: 4.6)      │   │   units_sold: 120000   │
+ └───────────┬────────────┘   └───────────┬────────────┘   └───────────┬────────────┘
+             └──────────── "linkKey": "isbn"  ⇒  one Book ─────────────┘
+```
+
+```json
+{ "label": "Book", "mappedGraphSource": { "connector": "catalog" }, "linkKey": "isbn" },
+{ "label": "Book", "mappedGraphSource": { "connector": "reviews" }, "linkKey": "isbn" },
+{ "label": "Book",
+  "mappedTableSource": { "connector": "warehouse", "table": "books", "metaFields": { "id": "isbn" } },
+  "attributes": [ { "name": "isbn" }, { "name": "unitsSold", "column": "units_sold" } ],
+  "linkKey": "isbn" }
+```
+
+Each declaration is an ordinary vertex of its connector. An edge that names
+`Book` reads the declaration in its own connector: `WRITTEN_BY` in `catalog`,
+`REVIEWED` in `reviews`. A path can therefore cross from one database into
+another **at a book**, and the query never says where anything lives:
+
+```gql
+MATCH (a:Author)<-[:WRITTEN_BY]-(b:Book)<-[:REVIEWED]-(r:Reader)
+WHERE a.name = 'Frank Herbert'
+RETURN a, b, r;
+```
+
+`WRITTEN_BY` lives in `catalog` and `REVIEWED` in `reviews`, so MemGQL reads
+the author's books in `catalog`, sends their `isbn` values to `reviews` as one
+`IN` list, and joins the two halves on `isbn`:
+
+```
+  catalog                                      reviews
+ (a Frank Herbert)──[:WRITTEN_BY]──(b ?)      (b' ?)──[:REVIEWED]──(r Reader)
+                                     └── b.isbn = b'.isbn ──┘
+```
+
+`RETURN b` comes back as **one** node carrying the properties of both
+halves (`title` from `catalog`, `avgRating` from `reviews`), and the
+`WRITTEN_BY` and `REVIEWED` relationships both point at it, so a graph client
+draws one connected path. An equality filter on either side runs first in its
+own database and narrows what the other side is asked for; a `LIMIT` applies to
+the joined result.
+
+**Same label, different names in the backends.** Linking groups declarations
+by their exposed `label`, but the backends may name things differently. A
+table's name never matters, and a native label can be renamed with
+`mappedGraphSource.label`
+(`{ "label": "Book", "mappedGraphSource": { "connector": "reviews", "label": "Title" }, "linkKey": "isbn" }`).
+The key is one property name on every declaration: a table can map it from any
+column (`{ "name": "isbn", "column": "isbn13" }`), while on Memgraph and Neo4j
+the stored property must itself be called `isbn`. Two different entities, such
+as `Book` and `Author`, are not linked: connect them with a
+[cross-connector edge](#cross-connector-edges).
+
+**Rules and limits** (each is refused with a message saying what to write
+instead):
+
+- Every declaration names the same `linkKey`, at most one declaration per
+  connector, and a label declared twice without `linkKey` is a duplicate.
+- On a table declaration, `linkKey` must be one of its declared attributes, as
+  a plain column (not a JSON `path`).
+- `linkKey` does not combine with `mappedContentSource`, and a
+  `mappedJoinSource` edge between two declarations of the same linked label is
+  refused: the key already joins them.
+- A `Book` with no relationship to place it
+  (`MATCH (b:Book {isbn: '…'}) RETURN b`) is refused, naming the connectors to
+  choose from. Add a relationship that only one of them stores.
+- A path crosses connectors in a single `MATCH`, without `OPTIONAL MATCH`,
+  path variables, shortest-path search or variable-length hops across the
+  crossing.
 
 ### Edges
 
 An edge maps a **relationship type** between two labels. Relational edges name
 the foreign-key columns via `metaFields.from` / `metaFields.to`; native-graph
-edges pass through; and a `mappedJoinSource` edge has no table at all — it
+edges pass through; a `mappedQuerySource` edge reads the same columns from a
+[query](#a-query-as-the-source) instead of a table; and a `mappedJoinSource` edge has no table at all — it
 links two labels by the equality of one property on each side, whether they
 live in **different connectors** or in the same one (see
 [Cross-connector edges](#cross-connector-edges)). Exactly one source kind is
@@ -332,6 +592,28 @@ entry of a `labels` list).
   }
 }
 ```
+
+| Field | Description |
+|-------|-------------|
+| `label` | The relationship type. |
+| `from` / `to` | The identifying **labels** of the source and target vertex. |
+| `mappedTableSource` / `mappedQuerySource` / `mappedGraphSource` / `mappedJoinSource` | Where the edge lives; exactly one is set. |
+| `attributes` | Edge properties; see [Attributes](#attributes). Not allowed on a `mappedJoinSource` edge. |
+
+A native relationship type is often used between several label pairs. Declare
+it once per pair; this is the one case where an edge label repeats within a
+graph (a table-backed edge label stays unique):
+
+```json
+{ "label": "inGroup", "from": "CAT:Product", "to": "CAT:Group", "mappedGraphSource": { "connector": "mg" } },
+{ "label": "inGroup", "from": "CAT:Product", "to": "CAT:Note",  "mappedGraphSource": { "connector": "mg" } }
+```
+
+The declared ends also constrain a pattern end you leave bare:
+`` MATCH (p:`CAT:Product`)-[:inGroup]->(g) `` reaches the backend as
+`(g:CAT:Group)` with one pair declared and as `WHERE g:CAT:Group OR g:CAT:Note`
+with two, never as an unconstrained `(g)` that would return nodes of labels
+the graph does not declare.
 
 A relational edge adds two more `metaFields` on top of `id`:
 
@@ -408,8 +690,7 @@ instead):
 - Across connectors: the edge must be traversed **in a direction** (`-[:R]->`
   or `<-[:R]-`, not `-[:R]-`); no variable-length traversal, no
   `OPTIONAL MATCH`, one `MATCH` with one path pattern per query; every node in
-  the pattern needs a label, so each side can be routed; aggregating *across*
-  the join (`count()` over both sides) is not supported yet.
+  the pattern needs a label, so each side can be routed.
 - Within one relational connector the edge is pushed down as a single `JOIN`
   on the two key columns, so those limits do not apply: aggregates work, and an
   undirected step is accepted when the two endpoint labels differ. A
@@ -471,7 +752,10 @@ cast like a declared numeric path, compared against a string it stays text. A
 key the document doesn't have reads as `null` rather than failing the query, and
 so does one whose parent is missing or isn't an object
 (`c.props.nosuch.deeper`). Filtering on an absent key matches no rows —
-including a numeric comparison, where the cast applies to nothing.
+including a numeric comparison, where the cast applies to nothing. Returned,
+sorted or used in arithmetic, an undeclared key keeps its JSON type on
+PostgreSQL and MySQL (`true`, `3`, `150.5`); the other backends return it as
+text.
 
 ```json
 { "name": "props", "type": "Json" }
@@ -659,3 +943,114 @@ the runtime DDL that builds the same catalog live.
   which graph defines each label. A query with no `USE` routes by the labels and
   declared properties it mentions; anything ambiguous returns an actionable
   error rather than a silent guess.
+
+## Glossary
+
+Every name a schema file can contain, grouped by where it appears.
+
+### Top level
+
+| Name | Meaning |
+|------|---------|
+| `connectors` | The backends to connect to, shared by all graphs. Alias: `catalogs`. |
+| `graphs` | Named graphs, each with its own `vertices` and `edges`. |
+| `vertices` / `edges` | At the top level instead of `graphs`: one implicit graph named `default`. |
+| `_comment` | Free-text note, allowed at the top level and on a graph. |
+
+### Connector (`connectors[]`)
+
+| Name | Meaning |
+|------|---------|
+| `name` | The id sources use to point at this connector. |
+| `type` | Backend kind, for example `postgres` or `memgraph`. |
+| `connection` | How to reach the backend. |
+| `connection.uri` / `path` | Connection string, or a file location for file-backed backends. |
+| `connection.user` / `password` | Credentials. |
+| `connection.database` / `schema` / `catalog` | The **physical** namespace the connection defaults to. |
+| `connection.warehouse` / `role` / `private_key_path` / `token` | Snowflake session context and authentication. |
+| `connection.tenant_id` / `client_id` / `client_secret` | Microsoft Fabric service-principal authentication. |
+| `connection.language` | Default query language (`gql` / `cypher`) for graphs on this connector. |
+| `connection.sslRootCert` / `trustServerCertificate` | TLS trust settings. |
+| `connection.maxInListSize` | Most join-key values sent in one cross-backend `IN` list. |
+
+### Graph (`graphs[]`)
+
+| Name | Meaning |
+|------|---------|
+| `name` | The graph name, as in `USE <name>`. |
+| `vertices` / `edges` | The graph's elements. |
+| `accessMode` | `readOnly` or `readWrite` (default). |
+| `discover` | Native connectors whose labels and relationship types are added automatically. |
+
+### Vertex
+
+| Name | Meaning |
+|------|---------|
+| `label` | The exposed node label; unique within a graph, except that a linked label is declared once per connector. |
+| `labels` | Several labels; the first identifies the mapping, the rest may be shared. |
+| `mappedTableSource` / `mappedQuerySource` / `mappedGraphSource` | Where the vertex lives; exactly one is set. |
+| `mappedContentSource` | Optional table in another connector for some of its properties. |
+| `linkKey` | The **property** identifying the same entity in every connector that declares the label. |
+| `attributes` | The properties read from the vertex's own source. |
+
+### Edge
+
+| Name | Meaning |
+|------|---------|
+| `label` | The relationship type. |
+| `from` / `to` | The **labels** of the source and target vertex. |
+| `mappedTableSource` / `mappedQuerySource` / `mappedGraphSource` / `mappedJoinSource` | Where the edge lives; exactly one is set. |
+| `attributes` | Edge properties; not allowed with `mappedJoinSource`. |
+
+### Sources
+
+| Name | Meaning |
+|------|---------|
+| `mappedTableSource` | A table in a relational connector. |
+| ↳ `connector` | Which connector. Alias: `catalog`. |
+| ↳ `schema` / `database` | Per-element override of the physical namespace. |
+| ↳ `table` | Table, view or collection. |
+| ↳ `metaFields.id` | **Column(s)** identifying a row; a list for a composite key. |
+| ↳ `metaFields.from` / `to` | Edges: **column(s)** holding the source and target vertex's `id`. |
+| `mappedQuerySource` | A read-only `SELECT` in a relational connector, standing in for a table. |
+| ↳ `connector` / `metaFields` | As for `mappedTableSource`; `metaFields` name **columns** of the query's result. |
+| ↳ `query` | The `SELECT`, in the backend's own dialect. |
+| `mappedGraphSource` | A label or relationship type in a native graph connector. |
+| ↳ `connector` | Which connector. Alias: `catalog`. |
+| ↳ `label` | The backend's own name, when it differs from the exposed one. |
+| `mappedContentSource` | Some of a vertex's properties, read from a table in another connector. |
+| ↳ `connector` / `schema` / `table` | Where the content table is. |
+| ↳ `key` | The vertex **property** the content row is found by. |
+| ↳ `keyColumn` | The content-table **column** holding the `key` value. |
+| ↳ `attributes` | Properties read from the content table. |
+| `mappedJoinSource` | An edge that exists where two property values are equal. |
+| ↳ `fromKey` / `toKey` | **Properties** on the `from` and `to` vertex. |
+
+### Attribute (`attributes[]`)
+
+| Name | Meaning |
+|------|---------|
+| `name` | The exposed property name. |
+| `type` | Declared type, default `String`; `Json` makes the column descendable. |
+| `column` | The source column; defaults to `name`. |
+| `path` | Location of the value inside a JSON `column`. |
+
+### Names with more than one meaning
+
+| Name | Where | Means |
+|------|-------|-------|
+| `catalog` | top level | alias for `connectors` |
+| | in a source block | alias for `connector` |
+| | in `connection` | the backend's physical catalog |
+| `from` / `to` | on an edge | vertex **labels** |
+| | in `metaFields` | **columns** |
+| `label` | on an element | the exposed name |
+| | in `mappedGraphSource` | the backend's name |
+| `schema` / `database` | in `connection` | the connection-wide default |
+| | in a source block | an override for that element |
+| `path` | in `connection` | a file location |
+| | on an attribute | a location inside a JSON column |
+
+Key fields name either a **column** or a **property**: `metaFields.*` and
+`keyColumn` take columns of the source table; `key`, `fromKey` and `toKey`
+take property names, which resolve through the element's `attributes`.

@@ -1,6 +1,6 @@
 ---
 name: check-release
-description: Find what a Memgraph documentation release still needs, keep the overview in the release PR up to date, and on release day finish the release. Reports how much of the Memgraph milestone is merged, checks the docs labels on every merged PR in it, release notes for every PR that needs one, a docs PR for every "Docs needed" PR (and no docs for product PRs outside the milestone), the docs milestone and `pnpm check`, and fixes the problems docs PRs noticed in one PR per release; on release day also sets the release dates, updates the direct download links, gets the release PR's examples check passing, and after the merge creates the GitHub release and closes the docs milestone. Use while a release is in progress, before merging a release branch into main, or when asked to "check the release", "check before release", run "pre-release" steps or audit docs labels on a milestone.
+description: Find what a Memgraph documentation release still needs, keep the overview in the release PR up to date, and on release day finish the release. Reports how far the Memgraph milestone and its docs have come, checks the docs labels on every merged PR in it, release notes for every PR that needs one, a docs PR for every "Docs needed" PR (and no docs for product PRs outside the milestone), the docs milestone and `pnpm check`, and fixes the problems docs PRs noticed in one PR per release; on release day also sets the release dates, updates the download links and pinned install versions, gets the release PR's examples check passing, and after the merge creates the GitHub release and closes the docs milestone. Use while a release is in progress, before merging a release branch into main, or when asked to "check the release", "check before release", run "pre-release" steps or audit docs labels on a milestone.
 ---
 
 # Check release
@@ -17,10 +17,35 @@ skill (`memgraph/infra`, `agents/docs/skills/write-docs-page`), which covers
 names, terms and links to new pages, and CI checks links, anchors, names and
 Cypher examples.
 
+## The overview script
+
+`scripts/overview.py` (next to this file) does the counting for steps 1–4
+and writes the step 8 block, so every run gets the same numbers whoever
+runs it:
+
+```bash
+python3 skills/check-release/scripts/overview.py mg-v<version> --json findings.json
+```
+
+It needs `gh`, signed in with read access to `memgraph/memgraph` and
+`memgraph/documentation`. It prints the overview block and a summary of
+what needs attention, and `--json` writes the findings: notes to write,
+breaking changes outside their section, docs PRs to merge or missing, docs
+milestone problems, missing and questionable labels, and noticed items. Run
+it first and use its findings in the steps below instead of counting by
+hand. The steps say what it checks and what's left to judgment: label
+recommendations, writing notes, the noticed-fixes PR and the site checks.
+
 ## Rules
 
 - **Merged PRs only:** a Memgraph PR counts once `merged_at != null`. PRs
   closed without merging are ignored entirely.
+- **Stacked PRs:** a PR into another PR's branch ships with the PR that takes
+  that branch to `master` or a release branch. The script follows the chain
+  and leaves out PRs whose last PR is in another milestone; that PR carries
+  the docs label and release note. A PR merged into a stacked branch counts
+  as merged only once every PR in its chain is merged: until then no build
+  has it, so its docs and release note wait.
 - **Docs labels:** every merged PR carries exactly one of `Docs needed`,
   `Docs - changelog only` or `Docs unnecessary`. `Docs needed` means a docs
   PR and a release note; `Docs - changelog only` means a release note;
@@ -45,7 +70,7 @@ From the version or Memgraph milestone the user gives (e.g. `mg-v3.15.0`):
   the **release PR**, linked as `DOCS ->` in the Memgraph milestone
   description.
 - **Release notes section:** the `### Memgraph v<full_version>` heading in
-  `pages/release-notes.mdx` on the release branch.
+  `pages/database/release-notes.mdx` on the release branch.
 
 If the branch, the docs milestone or the release PR is missing, the release
 hasn't been started: run the `new-release-branch` skill first.
@@ -64,13 +89,20 @@ gh api --paginate "repos/memgraph/memgraph/issues?milestone=<id>&state=all&per_p
 Steps 2–5 use the merged PRs only. Open and draft PRs count only toward
 progress; PRs closed without merging are left out entirely.
 
-**Progress:** how much of the Memgraph milestone is merged, which tells how
-much docs work can be done now and how much has to wait:
+**Progress:** how far the Memgraph release and its docs have come, and how
+much docs work can be done now. Count it from the open, draft and merged
+PRs; finish the docs numbers after steps 3 and 4:
 
-- **All PRs:** merged out of merged + open + draft, as a percentage.
-- **Docs work:** the same for PRs labeled `Docs needed` or
-  `Docs - changelog only`, split by label: merged ones can be documented
-  now, open and draft ones can't yet.
+- **Memgraph:** merged PRs out of merged + open + draft.
+- **Release notes:** PRs labeled `Docs needed` or `Docs - changelog only`.
+  Total, how many are merged, how many have their entry in the release
+  notes (step 3), and to do now: merged ones without an entry, leaving out
+  `Docs needed` PRs whose docs PRs aren't all merged yet.
+- **Docs pages:** PRs labeled `Docs needed`. Total, how many are merged, how
+  many have all their docs PRs merged (step 4), and to do now: merged ones
+  whose docs aren't merged.
+- **Waiting:** open docs PRs whose product PR isn't merged yet, and how many
+  `Docs needed` PRs have no docs PR at all.
 
 ### 2. Docs labels
 
@@ -101,14 +133,15 @@ When asked only to "audit docs labels", stop after this step and report.
 
 In the release notes section on the release branch:
 
-- Every merged PR labeled `Docs needed` or `Docs - changelog only` has an
-  entry with its PR link (`[#NNNN](https://github.com/memgraph/memgraph/pull/NNNN)`).
+- Every merged PR labeled `Docs - changelog only`, and every merged PR
+  labeled `Docs needed` whose docs PRs are all merged into the release
+  branch, has an entry with its PR link (`[#NNNN](https://github.com/memgraph/memgraph/pull/NNNN)`).
   If work landed in a different PR than planned, the entry references the
   merged PR that shipped the behavior.
 - Every PR labeled `breaking` is under the Breaking changes heading, and only
   there.
 - Every `Docs needed` entry links the docs page for the change (a
-  root-relative link such as `/querying/text-search#create-text-index`). CI
+  root-relative link such as `/database/querying/text-search#create-text-index`). CI
   checks the page and section exist; this step checks the link is there.
 
 Fix each gap with `write-changelog-item`, one entry at a time.
@@ -128,8 +161,9 @@ gh pr list --repo memgraph/documentation --state all --search "milestone:<versio
 - Ignore docs PRs in state `CLOSED`: they were closed without merging.
 - Ignore the release PR (titled `Memgraph v<version>`): it names every PR in
   the release.
-- Note the docs PRs whose description has a `### Release note corrections`
-  section, and which product PRs it lists. The overview points to them.
+- Note the docs PRs whose description has a `### Release note` section (or,
+  in older docs PRs, `### Release note corrections`), and which product PRs
+  it covers. The overview points to them.
 - Collect the items under `### Noticed, not fixed` in each docs PR
   description, with the docs PR they came from, for step 6. A docs PR
   written before the section had a fixed heading may list them as free text
@@ -142,6 +176,11 @@ gh pr list --repo memgraph/documentation --state all --search "milestone:<versio
   A docs PR can cover several product PRs, and one of them may move to a
   later release. Its content then documents a feature that doesn't ship:
   move that part to a new docs PR in the next release's docs milestone.
+- Every open docs PR that names a product PR in this milestone targets
+  `release/<version>` and is in the docs milestone, whatever base or
+  milestone it was opened with. The script finds them with a search of all
+  open docs PRs and lists the others as `docs_prs_to_move`; move each one
+  (see [Move a docs PR to another release](#move-a-docs-pr-to-another-release)).
 - Open docs PRs still block the release.
 
 ### 5. Docs milestone
@@ -168,6 +207,9 @@ release branch so the fixes don't conflict with the release's own changes.
   rules, keeping each fix to the item: no reformatting of the rest of the
   page. Re-run any Cypher example you change on a build with the release's
   changes, such as the newest daily build.
+- **Show the user before every push**, the first one and each later one that
+  adds items: each item next to its fix in the diff, and the items you skipped
+  or couldn't fix. Push only when they say so.
 - **Open** the PR as a draft into `release/<version>`, in the docs milestone,
   with no label, titled "Fix problems noticed while writing the <version>
   docs". Fill the body from `.github/pull_request_template.md` with "none"
@@ -198,13 +240,19 @@ overwritten. To change what is listed, fix the product PR's docs label.
 
 #### Progress
 
-Memgraph milestone: 166 of 217 PRs merged (76%); 29 open, 22 draft.
+```
+Memgraph    ▓▓▓▓▓▓▓▓░░  166 of 217 PRs merged (76%)
+Notes       ▓▓▓▓▓▓░░░░   62 of 104 written (60%)
+Docs pages  ▓▓▓▓░░░░░░   12 of 27 merged (44%)
+```
 
-| Docs work | Merged (can be done now) | Open or draft (waiting) |
-| --- | --- | --- |
-| Docs needed | 17 | 10 |
-| Docs - changelog only | 53 | 24 |
-| **Total** | **70 of 104 (67%)** | **34** |
+| Docs work | Total | Product merged | Docs done | To do now |
+| --- | --- | --- | --- | --- |
+| Release notes | 104 | 70 | 62 | 8 |
+| Docs pages | 27 | 17 | 12 | 5 |
+
+Docs PRs open, waiting on their product PR: #MMMM (memgraph/memgraph#NNNN).
+3 `Docs needed` PRs have no docs PR yet.
 
 #### Breaking changes PRs
 
@@ -233,7 +281,9 @@ Memgraph milestone: 166 of 217 PRs merged (76%); 29 open, 22 draft.
 What goes in each section, in ascending PR number order (the numbers in
 Progress are an example):
 
-- **Progress:** from step 1, counted fresh on every run.
+- **Progress:** from step 1, counted fresh on every run. Each bar has ten
+  cells, one `▓` per 10% rounded to the nearest cell, the rest `░`; keep the
+  bars in a code block so they line up.
 
 - **Breaking changes PRs:** merged PRs labeled `breaking`. Ticked when the
   entry is under the Breaking changes heading in the release notes.
@@ -243,23 +293,27 @@ Progress are an example):
 - **Changelog:** merged PRs labeled `Docs needed` or `Docs - changelog only`.
   This deliberately repeats the `Docs needed` PRs: it tracks the release
   note apart from the docs page. Ticked when the entry is in the release
-  notes. When a docs PR lists release note corrections for the product PR,
-  end the line with `⚠ corrections in memgraph/documentation#MMMM`, so
-  whoever writes the entry starts from them.
+  notes. When a docs PR has the release note for the product PR, end the
+  line with `note in memgraph/documentation#MMMM`; when an older docs PR
+  lists release note corrections for it, end it with
+  `⚠ corrections in memgraph/documentation#MMMM`. Whoever writes the entry
+  starts from them.
 - **Missing docs labels:** merged PRs with no docs label. Leave the section
   out when there are none.
 - **Noticed, not fixed:** the items from step 6. Ticked when the
   noticed-fixes PR that fixes them is merged; an item it couldn't fix ends
   with the reason. Leave the section out when there are none.
 
-Write the description with `gh api`, not `gh pr edit` (which can fail on
-this repo):
+Write it with the script, which replaces only the block between the
+markers (it needs write access to `memgraph/documentation`):
 
 ```bash
-gh api repos/memgraph/documentation/pulls/<release_pr> --jq .body > body.md
-# replace the block between the markers in body.md
-gh api repos/memgraph/documentation/pulls/<release_pr> -X PATCH -F body=@body.md
+python3 skills/check-release/scripts/overview.py mg-v<version> --apply
 ```
+
+Run it again after anything changes that the overview counts, such as a
+release note committed in step 3. By hand, use `gh api`, not `gh pr edit`
+(which can fail on this repo).
 
 ### 9. Report
 
@@ -269,13 +323,17 @@ report:
 - **Progress:** the step 1 numbers, as in the overview.
 - **Docs labels:** missing or questionable labels, the recommended label and
   a one-line reason.
+- **Stacked PRs:** PRs left out because they ship in another milestone (ask
+  to move them), PRs whose branch has no PR toward `master`, and PRs merged
+  into a stacked branch that hasn't reached `master` yet (counted as open).
 - **Release notes:** PRs with no entry, breaking changes outside the Breaking
   section, `Docs needed` entries with no docs link, and docs PRs with release
   note corrections for entries already written (check the entry follows
   them).
 - **Docs PRs:** `Docs needed` PRs with no docs PR (with the author's
   `@handle`), open docs PRs, and docs PRs that name a product PR not merged
-  in this milestone (with that PR's milestone).
+  in this milestone (with that PR's milestone), and docs PRs to move to
+  this release (`docs_prs_to_move`).
 - **Docs milestone:** PRs added to it, PRs in it with the wrong base.
 - **Noticed problems:** items found, and the noticed-fixes PR (or that it
   hasn't been opened yet).
@@ -285,6 +343,33 @@ report:
 Link the release PR so the user can see the updated overview. If every
 section is empty, say the release is ready.
 
+## Move a docs PR to another release
+
+A docs PR belongs with its product PR: when the product PR moves to another
+Memgraph milestone, or the docs PR was opened on the wrong base or
+milestone, move the docs PR too. Ask the user first, and the PR's author
+when it's someone else's branch.
+
+1. **Replay only its own commits** onto the new branch. A branch cut from
+   another release branch (or from `main`) carries that branch's commits,
+   and a release branch is squash-merged, so changing the base alone pulls
+   them in:
+
+   ```bash
+   git fetch origin
+   git rebase --onto origin/release/<new_version> <old_base_commit> <docs_branch>
+   git push --force-with-lease=<docs_branch>:<old_head> origin <docs_branch>
+   ```
+
+   `<old_base_commit>` is where the docs PR's own commits start
+   (`git merge-base origin/<old_base> <docs_branch>`).
+2. **Change the base and the milestone:**
+   `gh pr edit <N> --repo memgraph/documentation --base release/<new_version> --milestone <new_version>`.
+3. **Update the product PR's "Documentation PR link"** in its documentation
+   checklist comment, so it names the docs PR in the new release (and not an
+   older one it replaced).
+4. **Comment on the docs PR** for its author: where it moved and why.
+
 ## Release day
 
 Run these only when the user says it's release day, after steps 1–9 report
@@ -292,22 +377,34 @@ the release ready, including a merged noticed-fixes PR (step 6).
 
 ### 10. Set the release dates
 
-In `pages/release-notes.mdx`, set the date on the release's
+In `pages/database/release-notes.mdx`, set the date on the release's
 `### Memgraph v<version> - <date>` heading (and its `### Lab v<version> -
 <date>` heading, if Lab ships with it) to today, in the same format (e.g.
 `May 6th, 2026` → `May 13th, 2026`).
 
-### 11. Update the direct download links
+### 11. Update the download links and pinned versions
 
-In `pages/getting-started/install-memgraph/direct-download-links.mdx`,
+In `pages/database/getting-started/install-memgraph/direct-download-links.mdx`,
 replace **every** occurrence of the previous version with the new one.
 
-- The file has download URLs for Docker, CentOS, Debian, Fedora, Rocky, Red
-  Hat and Ubuntu packages, with the version both in path segments (`v3.8.1`)
-  and file names (`3.8.1`).
+- The file has download URLs for the Docker images and the DEB and RPM
+  packages, with the version both in path segments (`v3.8.1`) and file names
+  (`3.8.1`).
 - A global find-and-replace of the bare old version string (e.g. `3.8.1` →
   `3.9.0`) covers both patterns in one pass.
 - Verify every URL in the file references only the new version.
+
+Do the same in the pages that pin the version in their install steps:
+
+- `linux.mdx` and `wsl.mdx` under `pages/database/getting-started/install-memgraph/`:
+  the download URLs, the package file names and the sample `You are running
+  Memgraph v<version>` output.
+- `pages/database/getting-started/install-memgraph/docker.mdx`: the
+  `memgraph/memgraph:<version>` and `memgraph/memgraph:<version>-fips` tags.
+
+Leave history notes alone ("As of Memgraph 3.13", "new in 3.14.0", "from
+version 3.12.0"). Then search `pages/database/getting-started/install-memgraph/` for
+the previous version and check that only history notes remain.
 
 Run `pnpm check` again, then commit and push to the release branch.
 
