@@ -65,8 +65,8 @@ CREATE KAFKA STREAM <stream name>
 | batch interval duration |                      Maximum waiting time in milliseconds for consuming messages before calling the transform procedure                       |               int               |                9999                |     100     |
 |       batch size        |                                 Maximum number of messages to wait for before calling the transform procedure                                 |               int               |                 99                 |    1000     |
 |    bootstrap servers    |                                                   Comma-separated list of bootstrap servers                                                   |             string              |          "localhost:9092"          |      /      |
-|         configs         |                                    String key-value pairs of configuration options for the Kafka consumer                                     | map with string key-value pairs | &#123;"sasl.username": "michael.scott"&#125; |      /      |
-|       credentials       | String key-value pairs of configuration options for the Kafka consumer, but their value aren't shown in the Kafka specific stream information | map with string key-value pairs |   &#123;"sasl.password": "password"&#125;    |      /      |
+|         configs         |                                    String key-value pairs of [allowed configuration options](#allowed-kafka-configuration-properties) for the Kafka consumer                                     | map with string key-value pairs | &#123;"sasl.username": "michael.scott"&#125; |      /      |
+|       credentials       | String key-value pairs of [allowed configuration options](#allowed-kafka-configuration-properties) for the Kafka consumer, but their value aren't shown in the Kafka specific stream information | map with string key-value pairs |   &#123;"sasl.password": "password"&#125;    |      /      |
 
 <Callout type="error">
 
@@ -76,11 +76,112 @@ credentials.
 
 </Callout>
 
-To check the list of possible configuration options and their values, please
-check the documentation of
-[librdkafka](https://github.com/edenhill/librdkafka/blob/v1.7.0/CONFIGURATION.md)
-library, which is used in Memgraph. At the time of writing this documentation
-Memgraph uses version 1.7.0 of librdkafka.
+<Callout type="warning">
+
+**Breaking change in Memgraph 3.16**: `CONFIGS` and `CREDENTIALS` accept only
+the [allowed Kafka configuration
+properties](#allowed-kafka-configuration-properties). A stream created on an
+earlier version with another property isn't loaded after the upgrade until
+you allow the property or create the stream again without it.
+
+</Callout>
+
+#### Allowed Kafka configuration properties
+
+`CONFIGS` and `CREDENTIALS` set consumer properties of
+[librdkafka](https://github.com/confluentinc/librdkafka/blob/v2.14.2/CONFIGURATION.md),
+the Kafka client library Memgraph uses. For security, Memgraph limits which
+properties a stream can set. Kerberos login with a keytab can't be used with
+streams. By default, a stream can set these:
+
+- **Security and authentication:** `security.protocol`, `sasl.mechanism`,
+  `sasl.mechanisms`, `sasl.username`, `sasl.password`,
+  `sasl.kerberos.service.name`, `ssl.ca.pem`, `ssl.certificate.pem`,
+  `ssl.key.pem`, `ssl.key.password`, `ssl.cipher.suites`, `ssl.curves.list`,
+  `ssl.sigalgs.list`, `ssl.endpoint.identification.algorithm`,
+  `enable.ssl.certificate.verification`
+- **Consuming and fetching:** `auto.offset.reset`, `isolation.level`,
+  `allow.auto.create.topics`, `check.crcs`, `fetch.error.backoff.ms`,
+  `fetch.max.bytes`, `fetch.message.max.bytes`, `fetch.min.bytes`,
+  `fetch.queue.backoff.ms`, `fetch.wait.max.ms`, `max.partition.fetch.bytes`,
+  `queued.max.messages.kbytes`, `queued.min.messages`,
+  `receive.message.max.bytes`
+- **Consumer group:** `group.instance.id`, `partition.assignment.strategy`,
+  `session.timeout.ms`, `heartbeat.interval.ms`, `max.poll.interval.ms`,
+  `coordinator.query.interval.ms`
+- **Connection and metadata:** `client.id`, `client.rack`,
+  `client.dns.lookup`, `broker.address.family`, `broker.address.ttl`,
+  `connections.max.idle.ms`, `api.version.request.timeout.ms`,
+  `reconnect.backoff.ms`, `reconnect.backoff.max.ms`, `retry.backoff.ms`,
+  `retry.backoff.max.ms`, `socket.connection.setup.timeout.ms`,
+  `socket.keepalive.enable`, `socket.max.fails`, `socket.nagle.disable`,
+  `socket.receive.buffer.bytes`, `socket.send.buffer.bytes`,
+  `socket.timeout.ms`, `metadata.max.age.ms`,
+  `metadata.recovery.rebootstrap.trigger.ms`, `metadata.recovery.strategy`,
+  `topic.metadata.propagation.max.ms`,
+  `topic.metadata.refresh.fast.interval.ms`,
+  `topic.metadata.refresh.interval.ms`, `topic.metadata.refresh.sparse`,
+  `enable.metrics.push`
+
+If `CONFIGS` or `CREDENTIALS` holds any other property, the
+`CREATE KAFKA STREAM` query fails. For example, `ssl.ca.location` isn't on
+the list:
+
+```cypher invalid
+CREATE KAFKA STREAM ratingStream
+  TOPICS ratings
+  TRANSFORM ratings.transform
+  BOOTSTRAP_SERVERS 'localhost:9092'
+  CONFIGS {'ssl.ca.location': '/etc/memgraph/kafka/ca.pem'};
+```
+
+```plaintext copy=false
+Failed to initialize Kafka consumer ratingStream : custom config "ssl.ca.location" is not allowed, because it is not on the list of allowed configs, which an operator can extend with --kafka-additional-allowed-configs
+```
+
+To allow more properties, list them, separated by commas, in the
+`--kafka-additional-allowed-configs` flag when you start Memgraph. For example,
+to give the CA certificate, client certificate and key as file paths instead
+of PEM strings:
+
+```bash
+docker run -p 7687:7687 \
+  -v "$(pwd)/kafka-certs:/etc/memgraph/kafka:ro" \
+  memgraph/memgraph-mage \
+  --kafka-additional-allowed-configs=ssl.ca.location,ssl.certificate.location,ssl.key.location
+```
+
+The `-v` option mounts the local `kafka-certs` folder, so the files are inside
+the container at `/etc/memgraph/kafka`. The stream then sets, for example,
+`'ssl.ca.location': '/etc/memgraph/kafka/ca.pem'` in `CONFIGS`.
+
+The flag can't allow these properties:
+
+- **Properties Memgraph sets itself:** `bootstrap.servers`,
+  `metadata.broker.list`, `group.id`, `enable.auto.commit` and
+  `enable.partition.eof`. Set the brokers with `BOOTSTRAP_SERVERS` and the
+  consumer group with `CONSUMER_GROUP` instead.
+- **Properties Memgraph blocks for security:** when a stream sets one, the
+  error says why the property isn't allowed.
+
+If the flag lists one of them, Memgraph doesn't start and prints
+`Expected --kafka_additional_allowed_configs not to contain <property>.`
+
+Memgraph checks saved streams the same way when it starts. If a stream's
+`CONFIGS` or `CREDENTIALS` holds a property that isn't allowed, Memgraph
+doesn't load the stream and logs a `Failed to load stream` warning that names
+the property. Until the stream is loaded, `SHOW STREAMS` doesn't list it and
+`DROP STREAM` can't find it. The stream stays saved.
+
+What you can do depends on the property:
+
+- **A property the flag can allow:** add it to
+  `--kafka-additional-allowed-configs` and restart Memgraph. Memgraph then
+  loads the stream.
+- **A property Memgraph sets itself or blocks for security:** create the
+  stream again with the same name, without that property. The new stream
+  replaces the saved one. For `group.id`, use `CONSUMER_GROUP` instead, and
+  for `bootstrap.servers` or `metadata.broker.list`, use `BOOTSTRAP_SERVERS`.
 
 ### Pulsar
 
