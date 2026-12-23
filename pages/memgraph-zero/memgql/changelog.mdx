@@ -9,6 +9,27 @@ description: MemGQL release notes
 > affect existing queries and clients: `BIG` breaks common usage, `MEDIUM`
 > affects some setups, and `LOW` rarely needs any action.
 
+## Next MemGQL release
+
+### ⚠️ Behavior and breaking changes
+
+- `BIG` **Graphs and ontologies live in a catalog store, and `--schema` is
+  gone.** In `multi` mode MemGQL keeps its catalog in a Memgraph of its own,
+  named with `--catalog-store=bolt://<host>:<port>` (or `CATALOG_STORE`), and
+  doesn't start without one (`no_catalog_store`). Each catalog change is one
+  transaction there. The schema file splits in two: `--connections` says how
+  to reach each connector, and a catalog file holds the graphs and is loaded
+  into an empty store with `--import-catalog`. To move a schema file, copy its
+  `connectors` to the connections file and remove each `connection` from the
+  original. If it has `vertices` and `edges` at the top level, move them into a
+  named graph under `graphs`. `--import-schema`, `--ontology-store` and the
+  `<stem>.memgql-store/` directory are gone too, and version history kept in
+  that directory is not carried over. See
+  [Catalog file](/memgraph-zero/memgql/catalog-file).
+- `MEDIUM` **An ontology is no longer kept in step with a file.** `ALTER
+  ONTOLOGY … SET MASTER` is gone. Import a file with `IMPORT ONTOLOGY <name>
+  FROM FILE '<path>'`; from then on the catalog store holds the ontology.
+
 ## MemGQL v0.15.0 - December 6th, 2026
 
 ### ⚠️ Behavior and breaking changes
@@ -99,7 +120,7 @@ description: MemGQL release notes
   table: rows joined, filtered or aggregated on the source, like a view you
   could not create there. Reads wrap it as a derived table, so GQL filters
   still reach the backend in one statement. See
-  [A query as the source](/memgraph-zero/memgql/schema-file#a-query-as-the-source).
+  [A query as the source](/memgraph-zero/memgql/catalog-file#a-query-as-the-source).
 - **Oracle connection errors say why.** A connection the listener refuses
   fails with its `ORA-` code (for example `ORA-12514` for an unknown service),
   a hint, and the listener's own message, instead of `Connection refused by
@@ -115,7 +136,7 @@ description: MemGQL release notes
   reads the books in one Memgraph, their reviews in another, and joins them on
   the key. Whole-node returns come back as one node with the properties of
   every side, connected to the relationships on both. See
-  [One vertex in several connectors](/memgraph-zero/memgql/schema-file#one-vertex-in-several-connectors).
+  [One vertex in several connectors](/memgraph-zero/memgql/catalog-file#one-vertex-in-several-connectors).
 - **Faster cross-backend joins between connectors no graph maps.** Two
   `MATCH` clauses that route to two different native connectors now send the
   join keys of the filtered side to the other one as an `IN` list, instead of
@@ -191,7 +212,7 @@ description: MemGQL release notes
   every relationship type one edge per endpoint pair. Anything the graph
   declares itself wins, so declaring an element is how you restrict what is
   exposed. `EXPORT SCHEMA` writes `discover` back, not the discovered elements.
-  See [Discovered native schema](/memgraph-zero/memgql/schema-file#discovered-native-schema).
+  See [Discovered native schema](/memgraph-zero/memgql/catalog-file#discovered-native-schema).
 - **Multi-label native vertices and shared relationship types.** A native
   vertex spelled `"label": "CAT:Product"` routes under each of its labels, so
   `MATCH (p:CAT)`, `` MATCH (p:CAT&`Product`) `` and `CYPHER MATCH (p:CAT:Product)`
@@ -200,8 +221,8 @@ description: MemGQL release notes
   `mappedGraphSource` edge label may be declared once per `from`/`to` pair,
   and the declared pairs constrain a pattern end left unlabelled. `SHOW SCHEMA`
   lists the declared or discovered attributes of native labels instead of
-  "(not introspected)". See [Vertices](/memgraph-zero/memgql/schema-file#vertices)
-  and [Edges](/memgraph-zero/memgql/schema-file#edges).
+  "(not introspected)". See [Vertices](/memgraph-zero/memgql/catalog-file#vertices)
+  and [Edges](/memgraph-zero/memgql/catalog-file#edges).
 - **Query parameters are bound.** `MATCH (s:Store) WHERE s.region = $r …` with
   `{r: 'North'}` sent by the driver now binds on every backend (as a prepared
   placeholder on SQL, natively on Memgraph and Neo4j, including a `CYPHER`
@@ -255,7 +276,7 @@ description: MemGQL release notes
 - **Renaming native labels.** `mappedGraphSource.label` exposes a Memgraph or
   Neo4j label or relationship type under another name: queries use the
   exposed name, and returned nodes and relationships carry it. See
-  [Vertices](/memgraph-zero/memgql/schema-file#vertices).
+  [Vertices](/memgraph-zero/memgql/catalog-file#vertices).
 - **More list and map results.** `collect()` runs on ClickHouse
   (`groupArray`) and Oracle (`JSON_ARRAYAGG`, without `DISTINCT`), and map
   projections on Oracle. On SQL Server `INSERT … RETURN` returns the inserted
@@ -426,7 +447,7 @@ description: MemGQL release notes
   carries it as one `UNION` inside the connector, resolving shared property
   names through each table's own columns and returning `null` for a property
   only some of them declare. Returned nodes carry all of their labels. See
-  [Vertices](/memgraph-zero/memgql/schema-file#vertices).
+  [Vertices](/memgraph-zero/memgql/catalog-file#vertices).
 - **`--bolt-address` and `--bolt-port`.** The Bolt listener's interface and
   port as flags, alongside `BOLT_LISTEN_ADDR`; each flag replaces only its half
   of the address, so `--bolt-port=7690` starts a second server beside the
@@ -438,7 +459,7 @@ description: MemGQL release notes
   which a table-backed edge cannot express. The traversal is pushed down as a
   single `JOIN`, so aggregates across it work and no federated join is
   involved. See
-  [Cross-connector edges](/memgraph-zero/memgql/schema-file#cross-connector-edges).
+  [Cross-connector edges](/memgraph-zero/memgql/catalog-file#cross-connector-edges).
 - **Usage telemetry.** MemGQL sends anonymous usage data to Memgraph: a start
   and shutdown record with basic host facts and, every hour, the peak number
   of connectors, connections and graphs plus the number of mappings. It never
@@ -517,7 +538,7 @@ description: MemGQL release notes
   columns (`"id": ["region", "order_no"]`) on every SQL backend. Edges join column
   by column at the source; `RETURN n`, `WITH n` and `count(DISTINCT n)` treat
   the tuple as one identity. `EXPORT SCHEMA` round-trips the list form. See
-  [Schema file](/memgraph-zero/memgql/schema-file#edges).
+  [Schema file](/memgraph-zero/memgql/catalog-file#edges).
 - **SQL Server views across databases.** `mappedTableSource.database` renders a
   three-part `database.schema.object` name, so one connection reaches views in
   other databases of the instance.
@@ -531,7 +552,7 @@ description: MemGQL release notes
   instance can back several connectors, one per tenant. `EXPORT SCHEMA` writes
   a runtime `GRAPH` selector back as `database`, so an exported schema
   reconnects to the same database. See
-  [Schema file](/memgraph-zero/memgql/schema-file#connectors).
+  [Schema file](/memgraph-zero/memgql/catalog-file#connectors).
 
 ### 🐞 Bug fixes
 
@@ -582,7 +603,7 @@ description: MemGQL release notes
   `MATCH (c:Component)-[:MANUFACTURED_BY]->(m:Manufacturer)` reads components from
   PostgreSQL and manufacturers from Memgraph. `RETURN c, r, m` packs real nodes and
   a relationship, so graph clients can draw and expand the result. See
-  [Cross-connector edges](/memgraph-zero/memgql/schema-file#cross-connector-edges).
+  [Cross-connector edges](/memgraph-zero/memgql/catalog-file#cross-connector-edges).
 - **JSON / JSONB columns are queryable.** An attribute can declare a `path` into a
   document column (`"column": "props", "path": "electrical.voltage", "type": "Double"`),
   giving it its own typed property; or type the column `Json`, which returns it as a
@@ -590,7 +611,7 @@ description: MemGQL release notes
   extraction down to the source, and a declared type keeps comparisons numeric
   rather than lexicographic. PostgreSQL, MySQL, DuckDB, SQL Server, Microsoft
   Fabric and Snowflake. See
-  [JSON / JSONB columns](/memgraph-zero/memgql/schema-file#json--jsonb-columns).
+  [JSON / JSONB columns](/memgraph-zero/memgql/catalog-file#json--jsonb-columns).
 - **TLS for PostgreSQL connections.** The mode stays in the URI (`sslmode=`, libpq
   semantics); the connector adds `sslRootCert` (PEM bundle to trust instead of the
   system roots) and `trustServerCertificate` (encrypt without verifying the server).
@@ -676,7 +697,7 @@ description: MemGQL release notes
   connection and a **graph** is a mapping (`vertices` + `edges`) laid over one or
   more connectors. Register a connection with `ADD CONNECTOR`, then define a graph
   with `CREATE GRAPH <name> FROM '<json>'` / `FROM FILE '<path>'`, or boot the
-  whole catalog from a single [`--schema`](/memgraph-zero/memgql/schema-file) file.
+  whole catalog from a single [`--schema`](/memgraph-zero/memgql/catalog-file) file.
 - **New mapping format.** Mappings use `vertices` / `edges` with
   `mappedTableSource` (relational) or `mappedGraphSource` (native), `metaFields`
   (`id` / `from` / `to`), and `attributes`. The legacy `nodes` / `edges` format
