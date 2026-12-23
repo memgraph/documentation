@@ -109,7 +109,7 @@ written in the query, such as `SET c:$(label):Visited`. Available since
 Memgraph 3.16.
 
 The value must be a non-empty string or a list of them, as for [dynamic labels
-in `CREATE`](/querying/clauses/create#14-creating-node-labels-dynamically).
+in `CREATE`](/database/querying/clauses/create#14-creating-node-labels-dynamically).
 Unlike in `CREATE`, the expression can read the node itself, such as
 `SET c:$(c.type)`.
 
