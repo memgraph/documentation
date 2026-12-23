@@ -45,11 +45,36 @@ This procedure is equivalent to **apoc.refactor.from**.
 If subgraph is not specified, the algorithm is computed on the entire graph by default.
 
 - `relationship: Relationship` ➡ Relationship that needs to be modified.
-- `new_from: Node` ➡ THe new start (from) node.
+- `new_from: Node` ➡ The new start (from) node.
+- `config: Map (default = {})` ➡ Configuration map with one key:
+  - `failOnErrors: Boolean (default = false)` ➡ If `true`, a failed call fails
+    the query. Any other value, including a non-Boolean one, keeps the default.
 
 {<h4 className="custom-header"> Output: </h4>}
 
-- `relationship` - The modified relationship.
+- `relationship: Relationship` ➡ The new relationship, or `null` if the call
+  failed.
+- `input: Integer` ➡ ID of the original relationship.
+- `output: Relationship` ➡ The new relationship, or `null` if the call failed.
+  Same value as `relationship`.
+- `error: String` ➡ The error message if the call failed, otherwise `null`.
+
+The procedure creates a relationship with the same type and properties from
+`new_from` to the original end node, then deletes the original relationship.
+
+What happens when a call fails depends on the case:
+
+- **Default:** the procedure undoes the call's change and returns a row with
+  `error` set and `null` in `relationship` and `output`. The query continues.
+- **`failOnErrors: true`:** the query fails with the error.
+- **Serialization conflict with a concurrent transaction:** the query fails,
+  even without `failOnErrors`.
+- **Failure that can't be undone:** if the call fails after the original
+  relationship is deleted, or deleting the new relationship again fails, the
+  query fails, even without `failOnErrors`.
+
+Before Memgraph 3.16, every failed call failed the query, and the procedure
+took no config map and returned only `relationship`.
 
 {<h4 className="custom-header"> Usage: </h4>}
 
@@ -59,10 +84,62 @@ The database contains the following data:
 MERGE (ivan:Person {name: "Ivan"}) MERGE (matija:Person {name: "Matija"}) MERGE (diora:Person {name:"Idora"}) CREATE (ivan)-[:Friends]->(matija);
 ```
 
-The following query changes the the relationship `Ivan ➡ Matija` to `Idora ➡ Matija`:
+The following query changes the relationship `Ivan ➡ Matija` to `Idora ➡ Matija`:
 
 ```cypher
 MATCH (:Person {name: "Ivan"})-[rel:Friends]->(:Person {name: "Matija"}) MATCH (idora: Person {name:"Idora"}) CALL refactor.from(rel, idora) YIELD relationship RETURN relationship;
+```
+
+To see how a failed call is reported, create a `Colleagues` relationship
+`Ivan ➡ Matija`:
+
+```cypher
+MATCH (ivan:Person {name: "Ivan"}), (matija:Person {name: "Matija"})
+CREATE (ivan)-[:Colleagues]->(matija);
+```
+
+The following query passes that relationship twice. The first call changes it
+to `Idora ➡ Matija`; the second call fails because the original relationship no
+longer exists, so its row has `error` set:
+
+```cypher
+MATCH (:Person {name: "Ivan"})-[rel:Colleagues]->(:Person {name: "Matija"})
+MATCH (idora:Person {name: "Idora"})
+UNWIND [rel, rel] AS r
+CALL refactor.from(r, idora)
+YIELD input, output, error
+RETURN input, output, error;
+```
+
+```plaintext copy=false
++----------------------+----------------------+----------------------+
+| input                | output               | error                |
++----------------------+----------------------+----------------------+
+| 2                    | [:Colleagues]        | Null                 |
+| 2                    | Null                 | "Object is deleted!" |
++----------------------+----------------------+----------------------+
+```
+
+With `{failOnErrors: true}`, the same kind of query fails with the error below,
+and none of its changes are kept:
+
+```cypher invalid
+MATCH (:Person {name: "Idora"})-[rel:Colleagues]->(:Person {name: "Matija"})
+MATCH (ivan:Person {name: "Ivan"})
+UNWIND [rel, rel] AS r
+CALL refactor.from(r, ivan, {failOnErrors: true})
+YIELD input, output, error
+RETURN input, output, error;
+```
+
+```plaintext copy=false
+refactor.from: Object is deleted!
+```
+
+Delete the `Colleagues` relationship before the next example:
+
+```cypher
+MATCH ()-[rel:Colleagues]->() DELETE rel;
 ```
 
 ### `to()`
@@ -80,10 +157,22 @@ If subgraph is not specified, the algorithm is computed on the entire graph by d
 
 - `relationship: Relationship` ➡ Relationship that needs to be modified.
 - `new_to: Node` ➡ The new end (to) node.
+- `config: Map (default = {})` ➡ Configuration map with one key:
+  - `failOnErrors: Boolean (default = false)` ➡ If `true`, a failed call fails
+    the query. Any other value, including a non-Boolean one, keeps the default.
 
 {<h4 className="custom-header"> Output: </h4>}
 
-- `relationship` - The modified relationship.
+- `relationship: Relationship` ➡ The new relationship, or `null` if the call
+  failed.
+- `input: Integer` ➡ ID of the original relationship.
+- `output: Relationship` ➡ The new relationship, or `null` if the call failed.
+  Same value as `relationship`.
+- `error: String` ➡ The error message if the call failed, otherwise `null`.
+
+The procedure creates a relationship with the same type and properties from the
+original start node to `new_to`, then deletes the original relationship. Failed
+calls are handled as in [`from()`](#from).
 
 {<h4 className="custom-header"> Usage: </h4>}
 
@@ -94,7 +183,7 @@ MERGE (ivan:Person {name: "Ivan"}) MERGE (matija:Person {name: "Matija"})
 MERGE (diora:Person {name:"Idora"}) CREATE (ivan)-[:Friends]->(matija);
 ```
 
-The following query changes the the relationship `Ivan ➡ Matija` to `Ivan ➡ Idora`:
+The following query changes the relationship `Ivan ➡ Matija` to `Ivan ➡ Idora`:
 
 ```cypher
 MATCH (:Person {name: "Ivan"})-[rel:Friends]->(:Person {name: "Matija"})
