@@ -16,7 +16,8 @@ The `SET` clause is used to update labels on nodes and properties on nodes and r
 7. [Replace all properties using map](#7-replace-all-properties-using-map) <br />
 8. [Update all properties using map](#8-update-all-properties-using-map) <br />
 9. [Setting nested properties](#9-setting-nested-properties) <br />
-10. [Removing nested properties](#10-removing-nested-properties)
+10. [Removing nested properties](#10-removing-nested-properties) <br />
+11. [Set a property with a dynamic key](#11-set-a-property-with-a-dynamic-key)
 
 ## Dataset
 
@@ -289,6 +290,68 @@ MATCH (n:Person {name: 'Harry'}) REMOVE n.details.age;
 This removes only the specified nested property (`age`) while preserving all other keys in the parent map (`details`).
 
 If the property does not exist, Memgraph does not throw an exception - the behavior matches that of removing top-level properties.
+
+## 11. Set a property with a dynamic key
+
+To choose the property name when the query runs, write it as a string
+expression in square brackets after a node or relationship: `SET n[key] =
+value`. The key can be a variable,
+a parameter or a function result, and Memgraph evaluates it on each row.
+Available since Memgraph 3.16.
+
+```cypher
+MATCH (c:Country {name: 'United Kingdom'})
+WITH c, 'capital' AS key
+SET c[key] = 'London'
+RETURN c.name, c.capital;
+```
+
+Output:
+
+```plaintext copy=false
++------------------+------------------+
+| c.name           | c.capital        |
++------------------+------------------+
+| "United Kingdom" | "London"         |
++------------------+------------------+
+```
+
+An application can pass the property name as a parameter, so one query text
+works for every property:
+
+```cypher
+MATCH (c:Country {name: $country})
+SET c[$property] = $value;
+```
+
+With the parameters
+`{"country": "United Kingdom", "property": "currency", "value": "GBP"}`, the
+query sets `currency` to `"GBP"` on the United Kingdom.
+
+The key must be a non-empty string. Any other key, including `null`, raises an
+error:
+
+```cypher invalid
+MATCH (c:Country {name: 'United Kingdom'})
+SET c[42] = 'London';
+```
+
+```plaintext copy=false
+A dynamic property key must be a STRING, got int.
+```
+
+An empty string raises the `A dynamic property key must not be empty.` error.
+
+Setting a property to `null` with a dynamic key removes it, as with `c.key`. In
+Memgraph Enterprise, [property-based access
+control](/database/database-management/authentication-and-authorization/role-based-access-control#property-based-access-control)
+checks the `SET PROPERTY` permission on the property the key names.
+
+A dynamic key names a top-level property only. To set a [nested
+property](#9-setting-nested-properties), use the dot form (`c.details.age`).
+
+To remove a property with a dynamic key, see the [`REMOVE`
+clause](/database/querying/clauses/remove#3-remove-a-property-with-a-dynamic-key).
 
 ## Dataset queries
 

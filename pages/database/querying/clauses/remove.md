@@ -8,7 +8,8 @@ description: Navigate the REMOVE clause in Memgraph effectively. With our compre
 The `REMOVE` clause is used to remove labels and properties from nodes and relationships.
 
 1. [Removing a property](#1-removing-a-property) <br />
-2. [Removing a label](#2-removing-a-label)
+2. [Removing a label](#2-removing-a-label) <br />
+3. [Remove a property with a dynamic key](#3-remove-a-property-with-a-dynamic-key)
 
 ## Dataset
 
@@ -82,6 +83,31 @@ Output:
 +--------------------------------------------------------------------------------------------+
 | ({continent: "Europe", language: "English", name: "United Kingdom", population: 66000000}) |
 +--------------------------------------------------------------------------------------------+
+```
+
+## 3. Remove a property with a dynamic key
+
+To choose the property to remove when the query runs, write its name as a
+string expression in square brackets: `REMOVE n[key]`. Memgraph evaluates the
+key on each row, and the key follows the same rules as a [dynamic key in
+`SET`](/database/querying/clauses/set#11-set-a-property-with-a-dynamic-key). Available
+since Memgraph 3.16.
+
+```cypher
+MATCH (n:Country {name: 'France'})
+WITH n, 'language' AS key
+REMOVE n[key]
+RETURN n;
+```
+
+Output:
+
+```plaintext copy=false
++------------------------------------------------------------------------+
+| n                                                                      |
++------------------------------------------------------------------------+
+| (:Country {continent: "Europe", name: "France", population: 67000000}) |
++------------------------------------------------------------------------+
 ```
 
 ## Dataset queries
