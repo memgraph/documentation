@@ -120,11 +120,11 @@ merged = {n for n, p in prs.items() if p['status'] == 'merged'}
 has = lambda n, label: label in prs[n]['labels']
 
 # Release notes section on the release branch
-raw = gh('api', f'repos/{DOCS}/contents/pages/release-notes.mdx?ref={branch}',
+raw = gh('api', f'repos/{DOCS}/contents/pages/database/release-notes.mdx?ref={branch}',
          '-H', 'Accept: application/vnd.github.raw', json_out=False)
 heading = f'### Memgraph v{full}'
 if heading not in raw:
-    sys.exit(f'No "{heading}" section in pages/release-notes.mdx on {branch}')
+    sys.exit(f'No "{heading}" section in pages/database/release-notes.mdx on {branch}')
 section = raw[raw.index(heading):]
 nxt = re.search(r'\n### ', section[len(heading):])
 section = section[:len(heading) + nxt.start()] if nxt else section
@@ -134,11 +134,16 @@ b = re.search(r'Breaking changes.*?\n(.*?)(?=\{<h4|\Z)', section, re.S)
 if b:
     in_breaking = {int(n) for n in NOTE_LINK.findall(b.group(1))}
 
-# 4. Docs PRs: in the docs milestone or into the release branch
+# 4. Docs PRs: in the docs milestone, into the release branch, or open anywhere
+# else while naming a PR in this milestone (those are flagged to move here)
 fields = 'number,title,state,baseRefName,body,author,milestone'
 docs = {}
 for extra in (['--search', f'milestone:"{version}"'], ['--base', branch]):
     for d in gh('pr', 'list', '--repo', DOCS, '--state', 'all', '--limit', '500', *extra, '--json', fields):
+        docs[d['number']] = d
+for d in gh('pr', 'list', '--repo', DOCS, '--state', 'open', '--limit', '500', '--json', fields):
+    if (d['number'] not in docs and not d['title'].startswith('Memgraph v')
+            and {int(x) for x in PRODUCT_REF.findall(d['body'] or '')} & prs.keys()):
         docs[d['number']] = d
 docs_info, covers = {}, {}
 for n, d in sorted(docs.items()):
@@ -259,6 +264,10 @@ findings = dict(
     docs_prs_naming_prs_outside_milestone=[dict(docs_pr=d, product=p) for d, p in outside],
     docs_prs_without_milestone=sorted(d for d, i in docs_info.items() if i['base'] == branch and i['milestone'] != version),
     docs_prs_with_wrong_base=sorted(d for d, i in docs_info.items() if i['milestone'] == version and i['base'] != branch),
+    docs_prs_to_move=[dict(docs_pr=d, base=i['base'], milestone=i['milestone'],
+                           products=[p for p in i['products'] if p in prs])
+                      for d, i in sorted(docs_info.items())
+                      if i['state'] == 'OPEN' and i['base'] != branch and i['milestone'] != version],
     stacked_in_other_milestone=sorted(stacked_elsewhere, key=lambda s: s['pr']),
     stacked_without_path_to_master=sorted(stacked_no_path, key=lambda s: s['pr']),
     stacked_merged_not_in_master=sorted(stacked_not_landed, key=lambda s: s['pr']),
