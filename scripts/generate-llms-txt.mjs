@@ -5,9 +5,12 @@
  *
  * Outputs:
  *   public/llms.txt          index of every page, ordered by the _meta.ts files
- *   public/<route>.md        cleaned Markdown for each page in pages/
+ *   public/<route>.md        cleaned Markdown for each page in pages/, opening with
+ *                            a note that names the product and links the llms.txt indexes
+ *   generated/md-routes.json routes that have a .md version, for middleware.ts
  *
- * Runs from package.json postbuild, alongside next-sitemap.
+ * Runs from package.json prebuild (and predev), before next build, so that
+ * middleware.ts can bundle the route list. It only needs pages/.
  */
 
 import fs from 'node:fs'
@@ -17,18 +20,38 @@ import { fileURLToPath } from 'node:url'
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const PAGES = path.join(ROOT, 'pages')
 const PUBLIC = path.join(ROOT, 'public')
+const GENERATED = path.join(ROOT, 'generated')
 
 const SITE = 'https://memgraph.com/docs'
 
 // Sections moved under "## Optional" - reference material an agent can skip
 // when context is tight, per the llms.txt spec.
 const OPTIONAL_PREFIXES = [
-  '/release-notes',
-  '/advanced-algorithms/available-algorithms',
-  // Not in the root _meta.ts, so it would otherwise become a top-level section
+  '/database/release-notes',
+  '/database/advanced-algorithms/available-algorithms',
+  // Not in the database _meta.ts, so it would otherwise become a top-level section
   // named after its own question-shaped title.
-  '/coming-soon',
+  '/database/coming-soon',
 ]
+
+// Each product's docs live under its own top-level route. The label opens each
+// Markdown page so an agent that lands on one page knows which product and query
+// language it is reading about. The docs home belongs to no single product.
+const PRODUCTS = [
+  {
+    prefix: '/database',
+    label: 'Memgraph DB documentation (the graph database, queried with Cypher).',
+  },
+  {
+    prefix: '/memgraph-zero',
+    label: 'Memgraph Zero documentation (zero-ETL graph queries over existing data with MemGQL, in GQL).',
+  },
+  {
+    prefix: '/memgraph-lore',
+    label: 'Memgraph Lore documentation (a graph intelligence workspace: ask questions of your connected data in plain language).',
+  },
+]
+const HOME_LABEL = 'Memgraph documentation for Memgraph DB, Memgraph Zero and Memgraph Lore.'
 
 const PAGE_EXTS = ['.mdx', '.md']
 const MAX_DESC = 160
@@ -257,7 +280,7 @@ function unwrapCards(text) {
   })
 }
 
-function mdxToMarkdown(raw, { title }) {
+function mdxToMarkdown(raw, { title, note }) {
   const { body } = splitFrontmatter(raw)
   const { masked, blocks } = protectCode(body)
 
@@ -285,10 +308,17 @@ function mdxToMarkdown(raw, { title }) {
     .replace(/\n{3,}/g, '\n\n')
     .trim()
 
-  out = restoreCode(out, blocks)
-
   // Every page should open with an H1; most MDX bodies already have one.
+  // Code is still masked here, so a `# comment` in a code block doesn't count.
   if (!/^#\s+/m.test(out) && title) out = `# ${title}\n\n${out}`
+  // The agent note goes right under the H1.
+  if (note) {
+    out = /^#\s+/m.test(out)
+      ? out.replace(/^#\s+.*$/m, (h1) => `${h1}\n\n${note}`)
+      : `${note}\n\n${out}`
+  }
+
+  out = restoreCode(out, blocks)
   return `${out}\n`
 }
 
@@ -333,13 +363,19 @@ function buildTree(dir, routePrefix) {
   const nodes = []
 
   for (const slug of orderedSlugs(dir, meta)) {
+    // A folder's index.mdx is the folder's own page (see below), not a child.
+    if (routePrefix && slug === 'index') continue
     const { label, hidden } = metaEntry(meta, slug)
     if (hidden) continue
 
-    const file = pageFileFor(dir, slug)
     const subdir = path.join(dir, slug)
     const hasChildren =
       fs.existsSync(subdir) && fs.statSync(subdir).isDirectory()
+    // The folder's page is either a sibling (querying.mdx) or the folder's own
+    // index (memgraph-zero/index.mdx). Both are served at the folder's route, so
+    // both are written to <route>.md.
+    const file =
+      pageFileFor(dir, slug) ?? (hasChildren ? pageFileFor(subdir, 'index') : null)
     const route = `${routePrefix}/${slug}`
 
     let title = label
@@ -364,6 +400,31 @@ function buildTree(dir, routePrefix) {
 // --------------------------------------------------------------- .md emission
 
 let written = 0
+// Web routes with a .md version, e.g. "/" and "/querying/vector-search".
+const mdRoutes = []
+
+const within = (route, prefix) => route === prefix || route.startsWith(`${prefix}/`)
+
+/**
+ * The blockquote under each page's H1: the product, the closest section
+ * llms.txt (if the section has one) and the root llms.txt.
+ */
+function agentNote(route) {
+  const root = `[llms.txt](${SITE}/llms.txt)`
+  if (route === '/index') return `> ${HOME_LABEL} Index of all pages: ${root}.`
+
+  const product =
+    PRODUCTS.find((p) => within(route, p.prefix))?.label ?? HOME_LABEL
+  const section = indexRoutes
+    .filter((prefix) => within(route, prefix))
+    .sort((a, b) => b.length - a.length)[0]
+  const parts = [product]
+  if (section) {
+    parts.push(`Pages in this section: [${section.slice(1)}/llms.txt](${SITE}${section}/llms.txt).`)
+  }
+  parts.push(`Index of all docs: ${root}.`)
+  return `> ${parts.join(' ')}`
+}
 
 function emitMarkdown(nodes) {
   for (const node of nodes) {
@@ -371,8 +432,10 @@ function emitMarkdown(nodes) {
       const raw = fs.readFileSync(node.file, 'utf8')
       const target = path.join(PUBLIC, `${node.route.replace(/^\//, '')}.md`)
       fs.mkdirSync(path.dirname(target), { recursive: true })
-      fs.writeFileSync(target, mdxToMarkdown(raw, { title: node.title }))
+      const note = agentNote(node.route)
+      fs.writeFileSync(target, mdxToMarkdown(raw, { title: node.title, note }))
       written++
+      mdRoutes.push(node.route === '/index' ? '/' : node.route)
     }
     emitMarkdown(node.children)
   }
@@ -430,21 +493,30 @@ function partition(nodes) {
 
 function build() {
   const tree = buildTree(PAGES, '')
-  const home = tree.find((n) => n.route === '/index')
-  const sections = tree.filter((n) => n.route !== '/index')
-
-  emitMarkdown(tree)
+  // Memgraph Database's overview is the Overview; its sections are listed one by
+  // one, as before the product tabs. Zero and Lore follow as one section each.
+  const home = tree.find((n) => n.route === '/database')
+  const sections = [...(home?.children ?? []), ...tree.filter((n) => n !== home)]
 
   const lines = []
   lines.push('# Memgraph documentation')
   lines.push('')
   lines.push(
-    '> Memgraph is the graph engine for AI context, built for real-time graph',
-    '> reasoning. It complements vector search with structured, connected context',
-    '> and traceable multi-hop reasoning across enterprise data in milliseconds.',
-    '> One in-memory engine serves two workloads: AI context (GraphRAG, AI memory',
-    '> and agentic reasoning) and real-time graph analytics. Memgraph speaks Cypher',
-    '> and runs graph algorithms, vector search and GraphRAG pipelines in-database.'
+    '> These docs cover three Memgraph products:',
+    '>',
+    '> - Memgraph DB is the graph engine for AI context, built for real-time graph',
+    '>   reasoning. It complements vector search with structured, connected context',
+    '>   and traceable multi-hop reasoning across enterprise data in milliseconds.',
+    '>   One in-memory engine serves two workloads: AI context (GraphRAG, AI memory',
+    '>   and agentic reasoning) and real-time graph analytics. It speaks Cypher and',
+    '>   runs graph algorithms, vector search and GraphRAG pipelines in-database.',
+    '> - Memgraph Zero runs zero-ETL graph queries over existing data with MemGQL,',
+    '>   in GQL, not Cypher.',
+    '> - Memgraph Lore is a graph intelligence workspace: you ask questions of your',
+    '>   connected data in plain language.',
+    '>',
+    '> Most sections below are about Memgraph DB. Zero and Lore have their own',
+    '> sections at the end.'
   )
   lines.push('')
   lines.push(
@@ -458,20 +530,22 @@ function build() {
     '',
     '- Search these docs over MCP at `https://mcp-docs.memgraph.com`, with no API key.',
     '  In Claude Code: `claude mcp add --transport http memgraph-docs https://mcp-docs.memgraph.com`.',
-    `  Other clients: ${SITE}/getting-started/coding-with-ai/docs-mcp.md.`,
+    `  Other clients: ${SITE}/database/getting-started/coding-with-ai/docs-mcp.md.`,
     '- Without the MCP, read any page as Markdown: add `.md` to a `https://memgraph.com/docs/` URL,',
     '  or pick a page from the list below.',
     '- Install Memgraph Agent Skills for Cypher, data modeling, MAGE algorithms, query',
     '  modules and GraphRAG with `npx skills add memgraph/skills`. In Claude Code:',
     '  `/plugin marketplace add memgraph/marketplace`, then `/plugin install memgraph@memgraph`.',
     '  In Codex: `codex plugin marketplace add memgraph/marketplace`, then `codex plugin add memgraph@memgraph`.',
-    `  Skill list: ${SITE}/getting-started/coding-with-ai/plugins.md.`,
+    `  Skill list: ${SITE}/database/getting-started/coding-with-ai/plugins.md.`,
+    '  Source: https://github.com/memgraph/skills (skills and plugin manifests) and',
+    '  https://github.com/memgraph/marketplace (plugin marketplace).',
     '- If what you know about Memgraph may be out of date, check what changed first.',
     '  Some old commands still run but return different results: since 3.11, node and',
     '  relationship counts come from `SHOW STORAGE INFO ON CURRENT DATABASE`.',
-    `  Each version in the release notes has a "Breaking changes" section: ${SITE}/release-notes.md.`,
-    `  Upgrade steps for specific versions: ${SITE}/database-management/upgrades/specific-versions.md.`,
-    `  Deprecated and removed flags: ${SITE}/database-management/upgrades/deprecated-features.md.`
+    `  Each version in the release notes has a "Breaking changes" section: ${SITE}/database/release-notes.md.`,
+    `  Upgrade steps for specific versions: ${SITE}/database/database-management/upgrades/specific-versions.md.`,
+    `  Deprecated and removed flags: ${SITE}/database/database-management/upgrades/deprecated-features.md.`
   )
   lines.push('')
 
@@ -479,7 +553,7 @@ function build() {
     lines.push('## Overview')
     lines.push('')
     lines.push(
-      `- [${home.title}](${SITE}/index.md): ${truncate(home.description)}`
+      `- [${home.title}](${SITE}${home.route}.md): ${truncate(home.description)}`
     )
     lines.push('')
   }
@@ -536,13 +610,27 @@ function build() {
 
   fs.writeFileSync(path.join(PUBLIC, 'llms.txt'), `${lines.join('\n').trimEnd()}\n`)
 
+  // After the indexes, so each page can link the llms.txt of its section.
+  emitMarkdown(tree)
+
   const linkCount = lines.filter((l) => l.trimStart().startsWith('- [')).length
   console.log(`[llms.txt] public/llms.txt - ${linkCount} links`)
   console.log(`[llms.txt] wrote ${indexes} section indexes into public/`)
   console.log(`[llms.txt] wrote ${written} Markdown pages into public/`)
+
+  // middleware.ts serves the .md version to agents that ask for Markdown, but
+  // only for routes that have one (hidden pages don't).
+  fs.mkdirSync(GENERATED, { recursive: true })
+  fs.writeFileSync(
+    path.join(GENERATED, 'md-routes.json'),
+    `${JSON.stringify(mdRoutes.sort(), null, 1)}\n`
+  )
+  console.log(`[llms.txt] wrote ${mdRoutes.length} routes into generated/md-routes.json`)
 }
 
 let indexes = 0
+// Routes that got their own llms.txt, e.g. /querying.
+const indexRoutes = []
 
 /** Writes public/<route>/llms.txt listing every page under a section. */
 function writeIndex(route, title, body) {
@@ -559,6 +647,7 @@ function writeIndex(route, title, body) {
   fs.mkdirSync(path.dirname(target), { recursive: true })
   fs.writeFileSync(target, `${lines.join('\n')}\n`)
   indexes++
+  indexRoutes.push(route)
   return `${SITE}${route}/llms.txt`
 }
 

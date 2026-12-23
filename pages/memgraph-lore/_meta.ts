@@ -1,4 +1,5 @@
 export default {
+  "index": "Overview",
   "get-started": "Get started",
   "connect": "Connect your AI model and data",
   "ask-questions": "Ask questions",

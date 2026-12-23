@@ -4,10 +4,15 @@ import { useRouter } from "next/router";
 import { useMenu } from "nextra-theme-docs";
 import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
+import { PRODUCTS, productOf, type Product } from "../icons/MemgraphLogo";
 
 // Search box for the docs, on Algolia DocSearch's index of these docs (the same index
 // Memgraph Lab searches). Results drop down under the input, like Nextra's own search,
 // whose markup and classes this copies so it looks the same.
+//
+// On a product's pages it searches that product only, with a button to search all
+// products. The crawler stores each record's product ("db", "zero", "lore", the keys of
+// PRODUCTS in components/icons/MemgraphLogo.tsx) as a filter-only attribute.
 //
 // The search-only key is public by design: it can only read the index.
 const APP_ID = "N801ZM9TWC";
@@ -30,8 +35,9 @@ type Hit = {
   content?: string | null;
   _highlightResult?: { hierarchy?: Record<string, { value: string }> };
   _snippetResult?: { content?: { value: string } };
+  product?: string;
 };
-type Result = { id: string; page: string; route: string; title: string; excerpt?: string };
+type Result = { id: string; page: string; product?: Product; route: string; title: string; excerpt?: string };
 // The "Ask AI about …" option: hands the query to the Kapa chat widget loaded in
 // pages/_document.js.
 type AskAI = { askAI: string };
@@ -94,6 +100,7 @@ function toResult(hit: Hit): Result {
     // Grouped by page title (lvl1): the crawler sets lvl0 to "Documentation" everywhere.
     // A few pages have no title in the index; name those after their URL.
     page: hit.hierarchy.lvl1 ? decode(hit.hierarchy.lvl1) : titleFromUrl(hit.url),
+    product: PRODUCTS.find((p) => p.key === hit.product),
     route: toRoute(hit.url),
     title,
     excerpt,
@@ -101,21 +108,23 @@ function toResult(hit: Hit): Result {
 }
 
 // Pages in the order Algolia ranked their best hit, at most MAX_PER_PAGE results each,
-// one result per URL.
+// one result per URL. Products can share a page title ("Overview"), so group by both.
+const groupKey = (r: Result) => `${r.product?.key}\u0000${r.page}`;
 function groupByPage(hits: Hit[]): Result[] {
   const pages = new Map<string, Result[]>();
   const seen = new Set<string>();
   for (const r of hits.map(toResult)) {
     if (seen.has(r.route)) continue;
     seen.add(r.route);
-    const list = pages.get(r.page) ?? [];
+    const list = pages.get(groupKey(r)) ?? [];
     if (list.length < MAX_PER_PAGE) list.push(r);
-    pages.set(r.page, list);
+    pages.set(groupKey(r), list);
   }
   return Array.from(pages.values()).flat();
 }
 
-async function searchAlgolia(text: string, signal: AbortSignal): Promise<Result[]> {
+// `product`: search only that product's pages; null searches all of them.
+async function searchAlgolia(text: string, product: Product | null, signal: AbortSignal): Promise<Result[]> {
   const res = await fetch(ENDPOINT, {
     method: "POST",
     signal,
@@ -124,11 +133,12 @@ async function searchAlgolia(text: string, signal: AbortSignal): Promise<Result[
       query: toQuery(text),
       hitsPerPage: 20,
       facetFilters: ["language:en"],
+      ...(product && { filters: `product:${product.key}` }),
       // Rank by the first attribute that matches, not by the one where the words are
       // closest. Otherwise body text with "vector" in its page title outranks the
       // "Create vector index" heading.
       attributeCriteriaComputedByMinProximity: false,
-      attributesToRetrieve: ["hierarchy", "url", "type", "content"],
+      attributesToRetrieve: ["hierarchy", "url", "type", "content", "product"],
       attributesToHighlight: ["hierarchy.lvl1", "hierarchy.lvl2", "hierarchy.lvl3", "hierarchy.lvl4", "hierarchy.lvl5", "hierarchy.lvl6"],
       attributesToSnippet: ["content:24"],
       snippetEllipsisText: "…",
@@ -169,6 +179,20 @@ function Message({ children, tone = "gray" }: { children: ReactNode; tone?: "gra
   );
 }
 
+// The top row on a product's pages: which product the results come from, and a button to
+// widen the search to all products or narrow it back. A plain button, not a result, so
+// choosing it keeps the panel open; mousedown keeps the focus in the input.
+function ScopeBar({ product, all, onToggle }: { product: Product; all: boolean; onToggle: () => void }) {
+  return (
+    <div className="algolia-search-scope">
+      <span>{all ? "All products" : product.name}</span>
+      <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={onToggle}>
+        {all ? `Search only ${product.name}` : "Search all products"}
+      </button>
+    </div>
+  );
+}
+
 // The DocSearch plan requires the Algolia logo, linked to algolia.com, in the results panel.
 // The bottom row, pinned to the bottom of the panel: "Ask AI about …" (when the Kapa
 // widget has loaded) and the Algolia logo. Styled in styles/globals.css
@@ -189,7 +213,9 @@ function Footer({ query, showAskAI }: { query: string; showAskAI: boolean }) {
   );
 }
 
-export default function AlgoliaSearch({ className }: { className?: string }) {
+// `hero`: the big search box on the docs home (components/home/DocsHome.tsx), styled as
+// in the Figma design. The docs home has only that one, so the navbar search hides there.
+export default function AlgoliaSearch({ className, hero = false }: { className?: string; hero?: boolean }) {
   const router = useRouter();
   const { setMenu } = useMenu();
   const inputRef = useRef<HTMLInputElement>(null);
@@ -201,6 +227,11 @@ export default function AlgoliaSearch({ className }: { className?: string }) {
   const [isMac, setIsMac] = useState<boolean | null>(null);
   // The Kapa widget loads after the page; check for it when the box is focused.
   const [kapaReady, setKapaReady] = useState(false);
+  // The product of this page, searched unless the reader chose all products.
+  const product = productOf(router.pathname);
+  const [allProducts, setAllProducts] = useState(false);
+  const scope = allProducts ? null : product;
+  useEffect(() => setAllProducts(false), [router.pathname]);
 
   // "/" and Cmd/Ctrl+K focus the box, as in Nextra's search.
   useEffect(() => {
@@ -231,7 +262,7 @@ export default function AlgoliaSearch({ className }: { className?: string }) {
     const controller = new AbortController();
     setLoading(true);
     const timer = setTimeout(() => {
-      searchAlgolia(text, controller.signal)
+      searchAlgolia(text, scope, controller.signal)
         .then((r) => {
           setResults(r);
           setError(false);
@@ -247,7 +278,7 @@ export default function AlgoliaSearch({ className }: { className?: string }) {
       clearTimeout(timer);
       controller.abort();
     };
-  }, [value]);
+  }, [value, scope]);
 
   const handleSelect = useCallback(
     async (selection: Selection | null) => {
@@ -268,6 +299,8 @@ export default function AlgoliaSearch({ className }: { className?: string }) {
   );
 
   if (!SEARCH_KEY) return null;
+  // The docs home shows the hero search instead of the navbar one.
+  if (!hero && router.pathname === "/") return null;
 
   return (
     <Combobox onChange={handleSelect}>
@@ -284,9 +317,16 @@ export default function AlgoliaSearch({ className }: { className?: string }) {
             setKapaReady(typeof window.Kapa?.open === "function");
           }}
           onBlur={() => setFocused(false)}
-          placeholder="Search documentation…"
+          placeholder={hero ? "Search the docs, or ask a question" : "Search documentation…"}
           className={({ focus }) =>
-            cn(
+            hero
+              ? cn(
+                  "algolia-search-input h-[52px] w-full rounded-lg border bg-white pl-5 pr-14 text-base leading-6 text-[#231F20] shadow-[0_4px_16px_rgba(0,0,0,0.06)] outline-none transition-colors",
+                  "border-[#E6E6E6] hover:border-[#B8B2B3] placeholder:text-[#646265]",
+                  "dark:border-[#4A4445] dark:bg-[#2B2627] dark:text-[#F9F9F9] dark:hover:border-[#6B6566] dark:placeholder:text-[#BAB8BB]",
+                  "[&::-webkit-search-cancel-button]:appearance-none"
+                )
+              : cn(
               "_rounded-lg _px-3 _py-2 _transition-colors",
               "_w-full md:_w-64",
               "_text-base _leading-tight md:_text-sm",
@@ -299,7 +339,12 @@ export default function AlgoliaSearch({ className }: { className?: string }) {
             )
           }
         />
-        {isMac !== null && !focused && (
+        {hero && isMac !== null && !focused && (
+          <kbd className="pointer-events-none absolute right-[14px] flex h-5 items-center rounded-sm bg-[#F9F9F9] pl-[7px] pr-[6px] font-mono text-[10px] leading-[15px] text-[#646265] dark:bg-[#3A3536] dark:text-[#BAB8BB] max-sm:hidden">
+            {isMac ? "⌘ K" : "CTRL K"}
+          </kbd>
+        )}
+        {!hero && isMac !== null && !focused && (
           <kbd className="_absolute _my-1.5 _select-none ltr:_right-1.5 rtl:_left-1.5 _h-5 _rounded _bg-white _px-1.5 _font-mono _text-[11px] _font-medium _text-gray-500 _border dark:_border-gray-100/20 dark:_bg-black/50 contrast-more:_border-current contrast-more:_text-current contrast-more:dark:_border-current _items-center _gap-1 _flex max-sm:_hidden">
             {isMac ? (
               <>
@@ -313,7 +358,7 @@ export default function AlgoliaSearch({ className }: { className?: string }) {
       </div>
       <ComboboxOptions
         transition
-        anchor={{ to: "top end", gap: 10, padding: 16 }}
+        anchor={hero ? { to: "bottom", gap: 8, padding: 16 } : { to: "top end", gap: 10, padding: 16 }}
         className={({ open }) =>
           cn(
             "nextra-search-results algolia-search-panel nextra-scrollbar max-md:_h-full",
@@ -325,11 +370,14 @@ export default function AlgoliaSearch({ className }: { className?: string }) {
             open ? "_opacity-100" : "_opacity-0",
             // Messages ("No results found.") take their natural height; results scroll.
             results.length ? "md:!_max-h-[min(calc(100vh-5rem),400px)]" : "",
-            "_w-full md:_w-[576px]",
+            hero ? "w-[560px] max-w-[calc(100vw-2rem)]" : "_w-full md:_w-[576px]",
             "empty:_invisible"
           )
         }
       >
+        {value.trim() && product && (
+          <ScopeBar product={product} all={allProducts} onToggle={() => setAllProducts((a) => !a)} />
+        )}
         {value.trim() &&
           (error ? (
             <Message tone="red">Search isn't available right now. Try again in a moment.</Message>
@@ -338,8 +386,10 @@ export default function AlgoliaSearch({ className }: { className?: string }) {
           ) : results.length ? (
             results.map((r, i) => (
               <Fragment key={r.id}>
-                {(i === 0 || results[i - 1].page !== r.page) && (
+                {(i === 0 || groupKey(results[i - 1]) !== groupKey(r)) && (
                   <div className="_mx-2.5 _mb-2 [&:not(:first-child)]:_mt-6 _select-none _border-b _border-black/10 _px-2.5 _pb-1.5 _text-xs _font-semibold _uppercase _text-gray-500 dark:_border-white/20 dark:_text-gray-300 contrast-more:_border-gray-600 contrast-more:_text-gray-900 contrast-more:dark:_border-gray-50 contrast-more:dark:_text-gray-50">
+                    {/* Searching every product: say which one each page is about. */}
+                    {!scope && r.product && <span className="algolia-search-product">{r.product.name} › </span>}
                     {r.page}
                   </div>
                 )}
@@ -369,7 +419,7 @@ export default function AlgoliaSearch({ className }: { className?: string }) {
               </Fragment>
             ))
           ) : (
-            <Message>No results found.</Message>
+            <Message>{scope ? `No results in ${scope.name}.` : "No results found."}</Message>
           ))}
         {value.trim() && <Footer query={value.trim()} showAskAI={kapaReady} />}
       </ComboboxOptions>
