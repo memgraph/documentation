@@ -1,0 +1,263 @@
+---
+title: Version-specific upgrade guides
+description: Migration guides for Memgraph versions that require additional upgrade steps beyond the standard procedure.
+---
+
+# Version-specific upgrade guides
+
+Some Memgraph releases introduce breaking changes or modify internal behavior
+in ways that require extra steps during an upgrade. Before upgrading, check
+whether your target version is listed below and follow the corresponding guide.
+
+## v3.16 - On-disk storage mode removed
+
+Memgraph 3.16 removes the `ON_DISK_TRANSACTIONAL` storage mode, which was
+experimental since it was added in Memgraph 2.9, and the `EDGE IMPORT MODE`
+query that only worked in it. On the first startup after the upgrade, Memgraph
+reads a database written by that mode into memory. If you never used the
+on-disk storage mode, this section doesn't apply to you.
+
+### Before upgrading
+
+1. **Check that the graph fits in memory.** After the upgrade, the whole graph
+   is in RAM. Read `vertex_count` and `edge_count` from `SHOW STORAGE INFO ON
+   CURRENT DATABASE` and estimate the memory with the [storage memory
+   formula](/database/fundamentals/storage-memory-usage#calculate-storage-memory-usage).
+   If the graph doesn't fit, [skip the
+   migration](#skip-the-on-disk-migration) or stay on Memgraph 3.15.
+2. **List your indexes and constraints** with `SHOW INDEX INFO` and `SHOW
+   CONSTRAINT INFO`, so you can check them after the migration.
+3. **Copy the data directory** if you want to keep the original on-disk
+   files. Reading them lets RocksDB recover them, which rewrites some of
+   them, so the files Memgraph keeps after the migration aren't byte-for-byte
+   the originals.
+4. **Remove `--storage-mode=ON_DISK_TRANSACTIONAL`** from the configuration
+   file, the Docker command or the Helm values. Memgraph 3.16 refuses to
+   start with it.
+5. **Remove the `STORAGE MODE ON_DISK_TRANSACTIONAL` and `EDGE IMPORT MODE`
+   queries** from scripts and applications. Both now fail with an error.
+6. **Keep `--data-recovery-on-startup=true`**, the default. With `false`,
+   Memgraph doesn't migrate the database, because a graph read into memory
+   without recovery wouldn't survive the next restart.
+
+### What the first startup does
+
+Memgraph migrates a database when its data directory holds the
+`rocksdb_main_storage` directory the on-disk storage mode wrote, and both
+`--storage-migrate-from-on-disk` and `--data-recovery-on-startup` are `true`.
+Each database migrates on its own, from its own data directory: the
+`--data-directory` for the default `memgraph` database, and
+`databases/<UUID>` inside it for the other
+[databases](/database/database-management/multi-tenancy). For each one, Memgraph:
+
+- Logs, at the `INFO` [log level](/database/database-management/logs), the number of
+  nodes and relationships the on-disk storage mode recorded, before it reads
+  anything.
+- Reads all nodes, relationships and their properties into memory. That
+  startup serves the database in the `IN_MEMORY_TRANSACTIONAL` storage mode,
+  whatever `--storage-mode` is set to; later startups use the configured mode.
+  Relationship string properties that contain `|` come back with the value
+  you stored, which the on-disk storage mode itself read back cut short.
+- Recreates the label indexes, existence constraints and uniqueness
+  constraints the on-disk storage mode recorded.
+- Writes a snapshot, so later restarts recover the graph from it.
+- Moves the `rocksdb_*` directories into a `migrated_on_disk_storage`
+  directory inside the data directory. Memgraph doesn't read them again, and
+  they don't count toward the database's `disk_usage` in `SHOW STORAGE INFO
+  ON CURRENT DATABASE`.
+
+When the migration finishes, Memgraph logs a warning such as:
+
+```plaintext copy=false
+Database 'memgraph' held data written by the on-disk storage mode, which has been removed. Its 2 vertices and 1 edges now live in memory and are served as IN_MEMORY_TRANSACTIONAL. The files that mode wrote are kept at '/var/lib/memgraph/migrated_on_disk_storage', as RocksDB recovered them when they were read, and are not read again.
+```
+
+### Check indexes after the migration
+
+The on-disk storage mode didn't record label-property and text index
+definitions reliably, so the migration can't restore them as they were:
+
+- **Label-property indexes** may be dropped, with a warning in the log for
+  each, or recreated on the wrong property.
+- **Text indexes** are never recreated. The log has a warning for each with
+  the `CREATE TEXT INDEX` query that recreates it, including indexes you had
+  already dropped.
+
+Compare `SHOW INDEX INFO` with the list you made before upgrading. Drop
+label-property indexes that name the wrong property, and recreate the missing
+[indexes](/database/fundamentals/indexes) and [text
+indexes](/database/querying/text-search).
+
+### Keep or delete the archived files
+
+The `migrated_on_disk_storage` directory holds a marker file that says how far
+the migration got:
+
+- **`.migrated`:** the migration finished, and the graph is in the snapshot.
+  You can delete the directory once you've checked the graph. It holds the
+  only copy of the data in the on-disk format, so without it you can't go
+  back to Memgraph 3.15 unless you copied the data directory.
+- **`.incomplete` without `.migrated`:** the migration was interrupted, and
+  the directory holds the only copy of the on-disk data. Don't delete it. The
+  next startup that allows the migration finishes it.
+
+If the migration fails, for example because the graph doesn't fit under the
+memory limit, Memgraph moves the directories back, logs the reason and stops.
+Fix the cause and start Memgraph again.
+
+### Skip the on-disk migration
+
+To start Memgraph 3.16 without reading the on-disk files, for example because
+the graph doesn't fit in memory, set `--storage-migrate-from-on-disk=false`:
+
+```bash
+docker run -p 7687:7687 -v mg_lib:/var/lib/memgraph memgraph/memgraph-mage:3.16.0 --storage-migrate-from-on-disk=false
+```
+
+The database starts empty and logs a warning. Its on-disk files stay where
+they are, and the first startup with both `--storage-migrate-from-on-disk`
+and `--data-recovery-on-startup` set to `true` migrates them.
+`--data-recovery-on-startup=false` skips the migration the same way. If you
+skip it after an interrupted migration, the database serves whatever that
+migration had committed, possibly without its indexes and constraints, and
+logs a warning that the migration isn't finished.
+
+If the database recovers a graph from its own snapshots or WAL files, for
+example data you wrote while the migration was skipped, Memgraph refuses to
+merge the two graphs and stops with:
+
+```plaintext copy=false
+Cannot migrate the on-disk database at '/var/lib/memgraph': the database already holds 1 vertices and 0 edges recovered from its own snapshots or WAL, and merging the two would invent a graph that never existed. Move either the on-disk directories or the snapshot and WAL directories aside, then restart.
+```
+
+`--storage-allow-recovery-failure=true` doesn't change this. Choose which
+graph to keep, then restart:
+
+- **To keep the on-disk graph**, move the `snapshots` and `wal` directories
+  out of the data directory. Memgraph then migrates the on-disk graph.
+- **To keep the graph from the snapshots and WAL files**, move the
+  `rocksdb_*` directories out of the data directory.
+
+## v3.15 - Reserved memgraph_internal name
+
+Memgraph 3.15 reserves the name `memgraph_internal` for the [internal system
+user](/database/database-management/authentication-and-authorization/users#internal-system-user),
+even when `--system-user-internal-hash-file` is empty. Before upgrading:
+
+1. **Users and roles:** if a user or role named `memgraph_internal` exists,
+   create one under another name with the same privileges and drop the old
+   one. In a replicated cluster, do this on MAIN and check with `SHOW USERS`
+   and `SHOW ROLES` that the change reached every REPLICA. Rename coordinator
+   roles with that name too.
+2. **LDAP and SSO:** rename users and groups with that name in the identity
+   provider. After the upgrade, Memgraph refuses a login whose auth module
+   returns `memgraph_internal` as the username or as a role.
+3. **Scripts:** change scripts that run `CREATE USER IF NOT EXISTS
+   memgraph_internal` or `CREATE ROLE IF NOT EXISTS memgraph_internal`. Both
+   now fail with `The name 'memgraph_internal' is reserved for the internal
+   system user.`
+4. **Passwords:** a script that sets a plaintext password starting with
+   `bcrypt:`, `sha256:`, `sha256-multiple:` or `pbkdf2-sha256:` now fails,
+   unless the password is a valid [pre-hashed
+   password](/database/database-management/authentication-and-authorization/users#administer-users).
+   Passwords already stored keep working.
+
+An instance with a stored `memgraph_internal` user or role starts and logs a
+warning. With `--system-user-internal-hash-file` set, it refuses to start.
+Replication doesn't check the name, so a `memgraph_internal` user or role on a
+MAIN that isn't upgraded yet reaches upgraded REPLICAs. If a REPLICA refuses
+to start because of it, start it without `--system-user-internal-hash-file`,
+rename the user or role on MAIN, and restart the REPLICA with the flag once
+the change has replicated.
+
+## v3.15 - Profile assignments with uppercase letters
+
+Memgraph stores usernames in lowercase. Before Memgraph 3.15, profile commands
+matched the username exactly as written, so a [user
+profile](/database/database-management/authentication-and-authorization/user-profiles)
+assigned with uppercase letters, such as `SET PROFILE FOR Alice TO p1`, never
+applied to the user `alice`. Memgraph 3.15 ignores the letter case in profile
+commands, so these profiles now apply. After the upgrade, a user can hit
+session or memory limits they didn't hit before.
+
+### Before upgrading
+
+Run `SHOW USERS FOR PROFILE` for each profile and look for:
+
+- **Usernames with uppercase letters**, such as `Alice` in `p1`. After the
+  upgrade, `p1` applies to `alice`. If that isn't wanted, run `CLEAR PROFILE
+  FOR Alice`.
+- **One user listed under several spellings**, such as `alice` in `p1` and
+  `Alice` in `p2`. Memgraph 3.15 can apply only one of these profiles, so pick
+  one before upgrading:
+  1. Run `CLEAR PROFILE FOR` with each spelling that has uppercase letters,
+     written exactly as listed, such as `CLEAR PROFILE FOR Alice`. The older
+     release matches only the exact spelling, so `SET PROFILE FOR alice` alone
+     leaves `Alice` in `p2`.
+  2. Run `SET PROFILE FOR alice TO p1` with the lowercase username and the
+     profile the user should have.
+
+In a replicated cluster, run these commands on MAIN.
+
+### Replicated clusters
+
+Upgrade the instances in the [standard
+order](/database/database-management/clustering/high-availability/how-high-availability-works#in-service-software-upgrade-issu):
+REPLICAs first, then MAIN, then the coordinator followers, and the coordinator
+leader last. Until MAIN is upgraded, upgraded REPLICAs already apply profiles
+the 3.15 way while MAIN still applies them the old way. For a user listed under
+several spellings, an upgraded REPLICA can apply a different profile than MAIN.
+Memgraph doesn't report or log this difference.
+
+To avoid it:
+
+- Settle every user listed under several spellings on MAIN, as described
+  above, before upgrading the first REPLICA.
+- Until MAIN is upgraded, write usernames in lowercase in profile commands. A
+  new assignment such as `SET PROFILE FOR ALICE TO p2` lists the user under a
+  second spelling again.
+
+Once MAIN is upgraded, REPLICAs apply the same profiles as MAIN again.
+
+### If you upgraded without settling a user
+
+The instance still starts. It logs an error for each user listed under several
+spellings, such as `User 'alice' is assigned to profiles p1, p2 under different
+spellings`, and applies the profile that lists the lowercase spelling. If no
+profile lists it, the instance applies one of the profiles.
+
+To choose the profile, run `SET PROFILE FOR alice TO p1`, or remove the user
+from every profile with `CLEAR PROFILE FOR alice`. The choice persists across
+restarts. `UPDATE PROFILE` doesn't settle the user. Afterwards,
+`SHOW USERS FOR PROFILE` lists the user only under the profile that applies.
+
+## v3.14 - Profile changes in transactions
+
+Memgraph 3.14 refuses [user
+profile](/database/database-management/authentication-and-authorization/user-profiles)
+and [tenant profile](/database/database-management/tenant-profiles) changes inside an
+explicit transaction. Before Memgraph 3.14, they were applied immediately,
+even if the transaction was rolled back. Move them out of the transaction and
+run them as single queries.
+
+See [Run auth queries in a
+transaction](/database/database-management/authentication-and-authorization#run-auth-queries-in-a-transaction).
+
+## v3.9 - High-availability coordinator migration
+
+Memgraph 3.9 includes a fix for a bug in how durability is handled on
+coordinators in a high-availability setup. All coordinator data directories
+must be cleaned and coordinators must be started fresh. Data instances are not
+affected.
+
+See the full guide: [Migrating to v3.9
+HA](/database/database-management/clustering/high-availability/migrating-to-v3-9-ha).
+
+## v3.7 - Label-based access control overhaul
+
+Memgraph 3.7 redesigns label-based access control (LBAC) with discrete
+permissions and flexible label-matching modes. Per-label and per-edge-type
+rules are dropped during the upgrade and must be recreated manually.
+
+See the full guide: [Migrate to v3.7 label-based access
+control](/database/database-management/authentication-and-authorization/mlbac-migration-guide).
