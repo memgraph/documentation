@@ -19,7 +19,9 @@ guide on query modules](/database/advanced-algorithms).
 
 In order to start developing a custom query you will need:
 
-- [Memgraph Platform](/database/getting-started/install-memgraph) or [Memgraph Cloud](https://cloud.memgraph.com)
+- Memgraph with MAGE, for example [in Docker](/database/getting-started/install-memgraph/docker)
+  with the `memgraph-mage` image, and [Memgraph Lab](/database/memgraph-lab), or
+  [Memgraph Cloud](https://cloud.memgraph.com)
 
 ## Data model
 
@@ -80,8 +82,10 @@ and their `:Inside` relationship.
 Let's open Memgraph Lab where we will import the dataset, as well as write and
 use the procedures from our query module.
 
-If you have successfully installed Memgraph Platform, you should be able to open
-Memgraph Lab in a browser at [`http://localhost:3000/`](http://localhost:3000/).
+If you run Memgraph locally, open Memgraph Lab in a browser at
+[`http://localhost:3000/`](http://localhost:3000/) after [starting it in
+Docker](/database/getting-started/install-memgraph/docker#connect-via-memgraph-lab),
+or use the [desktop app](https://memgraph.com/download).
 
 If you are using Memgraph Cloud, open the running instance, and open the
 **Connect via Client** tab, then click on **Connect in Browser** to open
@@ -363,8 +367,8 @@ Result -> `Total_cost_per_night = null`
 Some errors will be written out as you are trying to call the procedure. Others
 can be viewed in the log file.
 
-If you started your Memgraph Platform image by exposing the `7444` port, you can
-check the logs from Memgraph Lab. Otherwise, you need to [access the logs in the
+If you started Memgraph with port `7444` exposed, you can check the logs from
+Memgraph Lab. Otherwise, you need to [access the logs in the
 Docker container](/database/database-management/logs#access-logs).
 
 But the rest of the errors in the code will result in the procedure not being
