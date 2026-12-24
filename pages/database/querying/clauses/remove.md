@@ -1,6 +1,6 @@
 ---
 title: REMOVE clause
-description: Navigate the REMOVE clause in Memgraph effectively. With our comprehensive docs, enhance your skills for successful graph project completion. 
+description: Remove node labels and node or relationship properties with the REMOVE clause.
 ---
 
 # REMOVE clause

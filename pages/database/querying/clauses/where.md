@@ -50,11 +50,11 @@ RETURN c.name;
 Output:
 
 ```nocopy
-+----------------+
-| c.name         |
-+----------------+
-| United Kingdom |
-+----------------+
++------------------+
+| c.name           |
++------------------+
+| "United Kingdom" |
++------------------+
 ```
 
 ### 1.2. Inequality Operators
@@ -70,11 +70,11 @@ RETURN c.name;
 Output:
 
 ```nocopy
-+---------+
-| c.name  |
-+---------+
-| Germany |
-+---------+
++-----------+
+| c.name    |
++-----------+
+| "Germany" |
++-----------+
 ```
 
 ### 1.3. Filter with node labels
@@ -90,13 +90,13 @@ RETURN c.name;
 Output:
 
 ```nocopy
-+----------------+
-| c.name         |
-+----------------+
-| Germany        |
-| France         |
-| United Kingdom |
-+----------------+
++------------------+
+| c.name           |
++------------------+
+| "Germany"        |
+| "France"         |
+| "United Kingdom" |
++------------------+
 ```
 
 ### 1.4. Filter with node properties
@@ -112,12 +112,12 @@ RETURN c.name;
 Output:
 
 ```nocopy
-+----------------+
-| c.name         |
-+----------------+
-| France         |
-| United Kingdom |
-+----------------+
++------------------+
+| c.name           |
++------------------+
+| "France"         |
+| "United Kingdom" |
++------------------+
 ```
 
 ### 1.5. Filter with relationship properties
@@ -154,17 +154,17 @@ RETURN c.name, c.population;
 Output:
 
 ```nocopy
-+----------------+----------------+
-| c.name         | c.population   |
-+----------------+----------------+
-| United Kingdom | 66000000       |
-+----------------+----------------+
++------------------+------------------+
+| c.name           | c.population     |
++------------------+------------------+
+| "United Kingdom" | 66000000         |
++------------------+------------------+
 ```
 
 ### 1.7. Filter with EXISTS expressions
 
-Currently, we support `EXISTS` expression filters with the `exists(pattern)`
-function, which can perform filters based on neighboring entities:
+You can filter with the `exists(pattern)` function, which checks for
+neighboring nodes and relationships:
 
 ```cypher
 MATCH (p:Person)
@@ -173,24 +173,24 @@ RETURN p.name
 ORDER BY p.name;
 ```
 
-The [`exists()` function](/database/querying/functions#pattern-functions) is not limited to `WHERE` — see [where
+The [`exists()` function](/database/querying/functions#pattern-functions) is not limited to `WHERE`. See [where
 you can use a subquery
 expression](/database/querying/subquery-expressions#where-you-can-use-a-subquery-expression).
 
 Output:
 
 ```nocopy
-+----------------+
-| c.name         |
-+----------------+
-| Anna           |
-| John           |
-+----------------+
++--------+
+| p.name |
++--------+
+| "Anna" |
+| "John" |
++--------+
 ```
 
 ### 1.8. Filter with pattern expressions
 
-Currently, we support pattern expression filters inside the `WHERE` clause.
+You can also filter with a pattern expression inside the `WHERE` clause.
 
 ```cypher
 MATCH (p:Person)
@@ -202,12 +202,12 @@ ORDER BY p.name;
 Output:
 
 ```nocopy
-+----------------+
-| c.name         |
-+----------------+
-| Anna           |
-| John           |
-+----------------+
++--------+
+| p.name |
++--------+
+| "Anna" |
+| "John" |
++--------+
 ```
 
 The pattern expressions can't contain any additional symbols that are not introduced in the previously matched symbols.
@@ -284,12 +284,12 @@ ORDER BY p.name;
 Output:
 
 ```nocopy
-+---------+
-| p.name  |
-+---------+
-| Anna    |
-| John    |
-+---------+
++--------+
+| p.name |
++--------+
+| "Anna" |
+| "John" |
++--------+
 ```
 
 `EXISTS { … }` is documented in full, together with its `COUNT { … }` and `COLLECT { … }` siblings, on

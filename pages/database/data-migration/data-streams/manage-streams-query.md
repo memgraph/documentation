@@ -7,7 +7,7 @@ description: Learn how you can manage streams efficiently with queries in Memgra
 
 The following page instructs how to manage streams using queries. Streams can
 also be [managed through the **Stream** section in the Memgraph
-Lab](/database/data-migration/data-streams/manage-streams-query). 
+Lab](/database/memgraph-lab/features/streams). 
 
 If you need a Kafka stream to play around with, we've provided some at [Awesome
 Data Stream](https://awesomedata.stream/)! 
