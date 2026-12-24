@@ -162,7 +162,9 @@ Users interact with multi-tenant features through specialized Cypher queries:
    to all databases don't see it; see
    [DROP DATABASE with FORCE](#drop-database-with-force).
 6. `USE DATABASE name`: Switches focus to a specific database (disabled during
-   transactions).
+   transactions). Switching to another database moves a session on a branch
+   to that database's main. `USE DATABASE` to the same database keeps the
+   branch, unless the branch was dropped. See [graph versioning](/database/database-management/graph-versioning).
 7. `GRANT DATABASE name TO user_or_role`: Grants a user or role access to a
    specified database.
 8. `DENY DATABASE name TO user_or_role`: Explicitly denies a user or role
@@ -191,7 +193,7 @@ name:
   newline;
 - doesn't start or end with a space.
 
-Unicode letters, spaces inside the name and punctuation are allowed. Quote a
+Unicode letters, spaces inside the name and punctuation are allowed. While [graph versioning](/database/database-management/graph-versioning) is enabled (`--experimental-enabled=versioning`), `@` is reserved for `<database>@<branch>` and is refused in a database name. Quote a
 name with spaces or punctuation in backticks, for example `` `a b..c/d` ``. A
 name with accented or non-Latin letters holds fewer than 63 characters, because
 each such letter takes more than one byte.
@@ -209,7 +211,7 @@ Invalid database name: a name must be 1-63 bytes long, contain no control charac
 
 A database created by an earlier release under a name that breaks these rules
 still loads with its data. You can use it, drop it, or rename it to a valid
-name.
+name. With graph versioning enabled, Memgraph refuses to start while a database name contains `@`; start without the flag and rename that database first.
 
 ### Removing database access: DENY vs REVOKE
 
@@ -247,6 +249,8 @@ DROP DATABASE database_name [FORCE];
 - **With `FORCE`**: The database will be immediately hidden from new connections,
   but actual deletion is deferred until it's safe to proceed. All active
   transactions using the database will be terminated.
+
+Dropping a database also removes its branches; see [graph versioning](/database/database-management/graph-versioning).
 
 {<h4 id="sessions-on-a-dropped-database" className="custom-header"> Sessions on a dropped database </h4>}
 
@@ -683,8 +687,10 @@ The user can interact with multi-tenant databases in two ways:
 
 1. Through Cypher queries.
 2. When using Neo4j drivers, by defining the `database` field. 
-   The `USE DATABASE` query is disabled when the database field is defined. 
+   The `USE DATABASE` and `USE BRANCH` queries are disabled when the database field is defined. 
    All queries run against the specified database only.
+
+   With [graph versioning](/database/database-management/graph-versioning) enabled, the field also accepts `<database>@<branch>` to run the session on that branch; `<database>@main` and a plain database name both select main. A branch other than main needs the `BRANCH_USE` privilege.
 
 When connecting to Memgraph without defining a particular landing database, 
 you will be connected to the default database set for the user. In case the user
@@ -710,7 +716,7 @@ with driver.session(database="db2") as session:
     session.run("USE DATABASE db1")  # Error: database switching disabled
 ```
 
-The database selected with `USE DATABASE` stays selected for the client connection. A failed query or a rollback keeps it, including the Bolt `RESET` a driver sends after a failure. Switching to another user on the same connection (the driver re-authenticates, sending `LOGOFF` and `LOGON`) clears it. Queries then run on the database the new session requests, or on the new user's [main database](#users-main-database).
+The database selected with `USE DATABASE` stays selected for the client connection. A failed query or a rollback keeps it, including the Bolt `RESET` a driver sends after a failure. Switching to another user on the same connection (the driver re-authenticates, sending `LOGOFF` and `LOGON`) clears it. It also returns a session on a [branch](/database/database-management/graph-versioning) to main. Queries then run on the database the new session requests, or on the new user's [main database](#users-main-database).
 
 ### Databases without a valid license
 

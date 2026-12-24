@@ -10,6 +10,7 @@ export default {
   "grafana-dashboards-and-alerts": "Grafana dashboards and alerts",
   "multi-tenancy": "Multi-tenancy",
   "tenant-profiles": "Tenant profiles",
+  "graph-versioning": "Graph versioning",
   "query-metadata": "Query metadata",
   "server-side-descriptions": "Server-side descriptions",
   "server-side-parameters": "Server-side parameters",
