@@ -1,0 +1,522 @@
+---
+title: Graph versioning
+description: Fork a database into isolated, writable branches, try changes on a branch, and drop the branch when you are done.
+---
+
+import { Callout } from 'nextra/components'
+
+# Graph versioning <sup style={{ fontSize: '0.6em', color: '#888' }}>Enterprise</sup>
+
+Graph versioning lets you fork a database into branches. A branch is an isolated, writable copy of a database, forked from main at a point in time. A new branch starts with main's committed data at the moment it is created. Available since Memgraph 3.16.
+
+Writes committed on main after the fork don't reach the branch, and writes on a branch reach neither main nor other branches. Every database has its own branches, next to `main`, the data that sessions use by default.
+
+<Callout type="info">
+Graph versioning is an experimental Memgraph Enterprise feature. It is off until you start Memgraph with `--experimental-enabled=versioning`.
+</Callout>
+
+## Enable graph versioning
+
+Start Memgraph with the `versioning` experimental feature and the write-ahead log (WAL) enabled:
+
+```bash
+docker run -p 7687:7687 -p 7444:7444 memgraph/memgraph --experimental-enabled=versioning --storage-wal-enabled=true
+```
+
+`versioning` combines with other experimental features in the comma-separated list, for example `--experimental-enabled=planner-v2,versioning`. Names are case-insensitive. The environment variable `MEMGRAPH_EXPERIMENTAL_ENABLED=versioning` enables it too. At startup, Memgraph prints `Experimental feature versioning is enabled.` to standard output.
+
+With the flag set, Memgraph starts only when:
+
+- the WAL is enabled (`--storage-wal-enabled=true`);
+- `--data-recovery-on-startup` is `true`;
+- the storage mode is `IN_MEMORY_TRANSACTIONAL`.
+
+The packaged configuration file sets `--storage-wal-enabled=true`, but the binary's own default is `false`. Without that file, add `--storage-wal-enabled=true` yourself.
+
+When the WAL or recovery on startup is off, Memgraph doesn't start and logs this critical line:
+
+```plaintext copy=false
+Graph versioning requires the WAL (PERIODIC_SNAPSHOT_WITH_WAL) and --data-recovery-on-startup=true. Memgraph does not start with --experimental-enabled=versioning and these settings: change them, or start without the flag.
+```
+
+With `--storage-mode=IN_MEMORY_ANALYTICAL`, it doesn't start and logs:
+
+```plaintext copy=false
+Graph versioning requires IN_MEMORY_TRANSACTIONAL storage mode. It is not available in IN_MEMORY_ANALYTICAL. Memgraph does not start with --experimental-enabled=versioning and these settings: change them, or start without the flag.
+```
+
+Without the flag, every branch statement fails for every user, including users without branch privileges:
+
+```plaintext copy=false
+Graph versioning is disabled. Start Memgraph with --experimental-enabled=versioning to use branch queries.
+```
+
+## Try a change on a branch
+
+Create two accounts on main, fork a branch called `whatif`, switch to it and move 30 off the first account:
+
+```cypher
+CREATE (:Account {id: 1, balance: 100}), (:Account {id: 2, balance: 50});
+CREATE BRANCH whatif;
+USE BRANCH whatif;
+MATCH (a:Account {id: 1}) SET a.balance = a.balance - 30;
+MATCH (a:Account) RETURN a.id AS id, a.balance AS balance ORDER BY id;
+```
+
+The branch shows the new balance:
+
+```plaintext copy=false
++----+---------+
+| id | balance |
++----+---------+
+| 1  | 70      |
+| 2  | 50      |
++----+---------+
+```
+
+Main still has the original balance:
+
+```cypher
+USING BRANCH main MATCH (a:Account) RETURN a.id AS id, a.balance AS balance ORDER BY id;
+```
+
+```plaintext copy=false
++----+---------+
+| id | balance |
++----+---------+
+| 1  | 100     |
+| 2  | 50      |
++----+---------+
+```
+
+When you are done, [drop the branch](#create-and-drop-branches).
+
+## Create and drop branches
+
+```plaintext
+CREATE BRANCH BRANCH_NAME
+DROP BRANCH BRANCH_NAME
+```
+
+`CREATE BRANCH` forks main's latest commit in the current database. It returns no rows, and the session stays on the branch it was on. Run from a branch, it still forks main, not the current branch.
+
+```cypher
+CREATE (:Person {name: 'Alice'});
+CREATE BRANCH experiment;
+USING BRANCH experiment MATCH (p:Person) RETURN p.name AS name;
+```
+
+```plaintext copy=false
++---------+
+| name    |
++---------+
+| "Alice" |
++---------+
+```
+
+`DROP BRANCH` removes the branch at once and returns no rows:
+
+```cypher
+DROP BRANCH experiment;
+```
+
+It doesn't wait for sessions or transactions that use the branch; see [Dropped branches](#dropped-branches). You can reuse the name right away, and the new branch is a fresh fork of main.
+
+Branch statements other than `USING BRANCH` run only as autocommit queries. In an explicit transaction they fail with `Managing graph versioning branches is not allowed in multicommand transactions.` and have no effect.
+
+### Branch names
+
+Every branch statement takes the name as a name, a name in backticks or a string literal; a query parameter is a syntax error. Branch names belong to a database: another database can have a branch with the same name, and a branch of another database counts as missing. A valid name:
+
+- is 1 to 63 bytes long, counted in UTF-8 bytes;
+- has no control characters and doesn't start or end with a space;
+- doesn't contain `@`;
+- isn't `main`.
+
+Names are case-sensitive, including `main`: `Feature` and `feature` are different branches, and `MAIN` is a valid name. Keywords work as names, such as `branch` unquoted or `match` in backticks. Quote a name that has characters other than letters, digits and underscores, or that starts with a digit: `'my-branch'` or `` `my-branch` ``.
+
+| Cause | Error |
+|---|---|
+| The name exists | `Branch 'feature' already exists.` |
+| Length, control character or space | `Invalid branch name: a name must be 1-63 bytes long, contain no control characters, and not start or end with a space.` |
+| The name is `main` | `'main' is a reserved branch name.` |
+| The name has `@` | `Branch name must not contain '@': it names a branch as <database>@<branch>.` |
+| Unquoted name with other characters | A syntax error with the hint `If the branch name has characters other than letters, digits and underscores, or starts with a digit, quote it` |
+| A missing branch, including `DROP BRANCH main` | `Branch '<name>' does not exist.` |
+
+## Work on a branch
+
+A session runs its queries on main until you choose a branch. Switch the session with `USE BRANCH`, run one query with `USING BRANCH`, or pin a Bolt session to a branch.
+
+### Switch the session with USE BRANCH
+
+```cypher
+USE BRANCH b;
+```
+
+```plaintext copy=false
++------------------+
+| STATUS           |
++------------------+
+| "Using branch b" |
++------------------+
+```
+
+When the session is already on the branch, the `STATUS` is `Already using branch b`. Return to main with `USE BRANCH main`:
+
+```cypher
+USE BRANCH main;
+```
+
+```plaintext copy=false
++---------------------+
+| STATUS              |
++---------------------+
+| "Using branch main" |
++---------------------+
+```
+
+After `USE BRANCH`, the session's queries run on the branch, including explicit transactions. A failed `USE BRANCH`, such as one to a missing branch, leaves the session where it was.
+
+- `USE DATABASE` to another database moves the session to that database's main. Coming back with `USE DATABASE` lands on main too.
+- `USE DATABASE` to the database the session is in returns `Already using <db>` and keeps the session on its branch, unless that branch was dropped.
+- Switching to another user on the connection (`LOGOFF` and `LOGON`) returns the session to main.
+
+### Run one query with USING BRANCH
+
+```plaintext
+USING BRANCH BRANCH_NAME QUERY
+```
+
+`USING BRANCH` runs one Cypher query on a branch of the current database. On a database with one `:Person` node and a branch called `feature`:
+
+```cypher
+USING BRANCH feature CREATE (:Person {name: 'Bob'});
+MATCH (p:Person) RETURN count(p) AS people;
+```
+
+```plaintext copy=false
++--------+
+| people |
++--------+
+| 1      |
++--------+
+```
+
+```cypher
+USING BRANCH feature MATCH (p:Person) RETURN count(p) AS people;
+```
+
+```plaintext copy=false
++--------+
+| people |
++--------+
+| 2      |
++--------+
+```
+
+The session's own branch doesn't change, even when the query fails. `USING BRANCH main` runs a query on main from a session on a branch, or from a pinned Bolt session.
+
+- In an explicit transaction it fails with `USING BRANCH is not allowed inside an explicit transaction.`, even for `main`.
+- `BRANCH` combines with the other `USING` directives in one comma-separated list, such as `HOPS LIMIT`, `PERIODIC COMMIT` and index hints. A second `USING` keyword is a syntax error.
+- Naming the branch twice fails with `Branch can be set only once in the USING statement.`
+- Write `EXPLAIN USING BRANCH ...` or `PROFILE USING BRANCH ...`; `USING BRANCH` before `EXPLAIN` is a syntax error.
+- It applies to the whole query, including `CALL` subquery bodies and every `UNION` part.
+- Inside a `CALL { }` subquery it fails with `USING BRANCH applies to a whole query, not to a subquery.`
+- Inside an `EXISTS`, `COUNT` or `COLLECT` subquery it fails with `EXISTS subqueries cannot use USING BRANCH.` (with `COUNT` or `COLLECT` in place of `EXISTS`).
+- In a trigger statement, `CREATE TRIGGER` fails with `USING BRANCH is not allowed in a trigger statement.`
+- It works only before a Cypher query, including a procedure `CALL`. Before `SHOW BRANCH`, `SHOW INDEX INFO`, `CREATE INDEX`, `SHOW STORAGE INFO` or `DUMP DATABASE` it is a syntax error.
+
+### Pin a Bolt session to a branch
+
+Set the driver's `database` field to `<database>@<branch>`. Every transaction of the session, autocommit or explicit, then runs on that branch:
+
+```python
+import neo4j
+
+driver = neo4j.GraphDatabase.driver("bolt://localhost:7687", auth=("user", "pass"))
+
+with driver.session(database="memgraph@b") as session:
+    session.run("CREATE (:P {name: 'on-branch'})")
+    print(session.run("MATCH (n:P) RETURN count(n) AS c").single()["c"])  # 1
+
+with driver.session() as session:
+    print(session.run("MATCH (n:P) RETURN count(n) AS c").single()["c"])  # 0, main
+```
+
+`<database>@main` and a plain database name both select main.
+
+- An unknown database fails with `Tried to retrieve an unknown database "nosuchdb".`
+- An empty side, as in `@b` or `memgraph@`, fails with `both parts of <database>@<branch> must be non-empty.`
+- More than one `@`, as in `a@b@c`, fails with `'@' may appear only once, as in <database>@<branch>.`
+- On a session that sets a database, `USE BRANCH` fails with `Branch switching is prohibited if the session explicitly defines the database.`
+- On such a session, `USE DATABASE` fails with `Database switching is prohibited if session explicitly defines the used database`.
+- `USING BRANCH` works on a pinned session and doesn't move it.
+
+While versioning is enabled, `@` is reserved in database names; with versioning off it is an ordinary character. `CREATE DATABASE` and `RENAME DATABASE` refuse such a name with `'@' is reserved for <database>@<branch> addressing.`
+
+Memgraph doesn't start while a database name contains `@`. It logs that such names `contain '@', which is reserved for <database>@<branch> addressing while versioning is enabled`. To rename such a database, start without the flag and run `RENAME DATABASE` first.
+
+### Dropped branches
+
+`DROP BRANCH` of the branch your own session is on moves the session to main.
+
+When another session drops it, your session stays on the dropped branch. Every query except `USE BRANCH` and `USE DATABASE`, including `SHOW BRANCH`, then fails with `Branch 'b' no longer exists. Run USE BRANCH or USE DATABASE to continue.` Run `USE BRANCH main`, or `USE DATABASE` with the session's database, to continue on main.
+
+If a branch of that name exists again, the error starts with `Branch 'c' was dropped (a branch with the same name was created since).`
+
+`USE BRANCH` with that name attaches the new branch, which doesn't have the old branch's changes.
+
+A transaction open on the dropped branch:
+
+- commits if it only read;
+- fails at `COMMIT` if it wrote, with `Branch 'w' was dropped; the transaction cannot be committed.`, and none of its writes reach main;
+- can roll back.
+
+These errors are client errors, so driver retry helpers such as `execute_write` don't retry them.
+
+A pinned Bolt session's next request fails with `Branch 'b' no longer exists.`, and the server closes the connection. The driver's next request then gets `Branch 'b' does not exist.` until a branch with that name is created again.
+
+## List branches
+
+```plaintext
+SHOW BRANCHES [FOR DATABASE DATABASE_NAME]
+SHOW BRANCH [BRANCH_NAME]
+```
+
+`SHOW BRANCHES` lists main first, then the branches of the database in creation order:
+
+```cypher
+SHOW BRANCHES;
+```
+
+```plaintext copy=false
++--------+-----------------------------------+---------+----------------+-------------+--------------------+------------------------+-------------------+-------------+---------------+
+| name   | created_at                        | current | fork_timestamp | age_seconds | holds_back_main_gc | main_unreleased_deltas | unreleased_deltas | status      | status_reason |
++--------+-----------------------------------+---------+----------------+-------------+--------------------+------------------------+-------------------+-------------+---------------+
+| "main" | Null                              | true    | Null           | Null        | Null               | 3                      | Null              | "available" | Null          |
+| "b1"   | "2026-12-24T16:15:16.612264+0000" | false   | 1              | 8           | true               | 3                      | 0                 | "available" | Null          |
+| "b2"   | "2026-12-24T16:15:17.055375+0000" | false   | 5              | 8           | false              | 3                      | 0                 | "available" | Null          |
++--------+-----------------------------------+---------+----------------+-------------+--------------------+------------------------+-------------------+-------------+---------------+
+```
+
+With no branches, it returns only the main row.
+
+`SHOW BRANCH` without a name returns the session's current branch. `SHOW BRANCH b1` returns the row of `b1`, and `SHOW BRANCH main` the row of main.
+
+| Column | Description |
+|---|---|
+| `name` | The branch name. |
+| `created_at` | The creation time as a string in the instance's time zone (the `timezone` database setting), with microseconds and a UTC offset. `Null` for main. |
+| `current` | `true` only on the calling session's branch. |
+| `fork_timestamp` | The fork's commit timestamp, an integer. It can change across a restart. `Null` for main. |
+| `age_seconds` | Whole seconds since the branch was created, also across restarts. `Null` for main. |
+| `holds_back_main_gc` | `true` on the available branch with the oldest fork, which keeps main's garbage collector from freeing deltas; `false` on the others. `Null` for main. |
+| `main_unreleased_deltas` | Main's count of delta objects not yet freed by garbage collection, the same on every row. It equals `unreleased_delta_objects` in `SHOW STORAGE INFO ON CURRENT DATABASE` on main. |
+| `unreleased_deltas` | The branch's own count of delta objects not yet freed. `Null` for main. |
+| `status` | `available` or `unavailable`. |
+| `status_reason` | Why the branch is [unavailable](#unavailable-branches); `Null` otherwise. |
+
+`SHOW BRANCHES FOR DATABASE` from a session in another database shows `current` as `false` on every row.
+
+## Privileges
+
+Two privileges control branches:
+
+| Privilege | Statements |
+|---|---|
+| `BRANCH_EDIT` | `CREATE BRANCH`, `DROP BRANCH` |
+| `BRANCH_USE` | `USE BRANCH`, `USING BRANCH`, `SHOW BRANCHES`, `SHOW BRANCH`, and a Bolt session on `<database>@<branch>` |
+
+Grant, revoke and deny them to users and roles like other privileges:
+
+```cypher
+GRANT BRANCH_USE TO USER bob;
+```
+
+- `USE BRANCH main`, `USING BRANCH main` and `<database>@main` need no branch privilege, so every user can return to main.
+- They are independent of `MULTI_DATABASE_USE` and `MULTI_DATABASE_EDIT`, but the user needs access to the database.
+- `ALL PRIVILEGES` includes them, and `SHOW PRIVILEGES` lists them.
+- A refused statement's error ends with `Missing privilege: BRANCH_EDIT. Ask your database administrator to grant it.` (or `BRANCH_USE`).
+- Memgraph checks the privilege before looking up the branch, so a refused user can't learn which branches exist.
+- A Bolt session on a branch without `BRANCH_USE` fails with `You are not authorized to use branches on the database "memgraph"! Please contact your database administrator.`
+- A session uses the privileges it had when it connected, so `GRANT` and `REVOKE` reach new sessions only.
+- Label-based privileges apply on a branch as on main.
+- You can grant them even when versioning is off.
+
+For the full list of query privileges, see [query privileges](/database/database-management/authentication-and-authorization/query-privileges#branch-operations).
+
+## What works on a branch
+
+- **Reads** see main's data at the fork plus the branch's own changes.
+- **Writes**: create nodes and relationships, set properties and labels, and `DELETE` or `DETACH DELETE` both inherited and new objects. Deleting a node that has relationships fails as on main.
+- **Transactions**: explicit transactions, `ROLLBACK`, `USING PERIODIC COMMIT` and `CALL { ... } IN TRANSACTIONS` work, and their rows land on the branch only.
+- **Concurrency**: sessions on one branch see each other's commits. Conflicting writes fail with `Cannot resolve conflicting transactions. Retry this transaction when the conflicting transaction is finished.`
+- **Isolation levels** apply, including `SET SESSION TRANSACTION ISOLATION LEVEL`: under `READ COMMITTED` an open transaction sees another session's commit, under `SNAPSHOT ISOLATION` it doesn't.
+- **Indexes** that main had at the fork are used, with the branch's values. Main's indexes from after the fork aren't used; results stay correct.
+- **IDs** of new nodes and relationships come from main's counters, so they never collide with ids main or another branch assigns later.
+- **Procedures** run on the branch's graph. A query a procedure runs itself also runs on the caller's branch.
+- **Relationship properties** follow main's `--storage-properties-on-edges`. With the default `false`, setting one fails with `Can't set property because properties on edges are disabled.`
+
+Main's constraints and triggers don't apply on a branch:
+
+- A write that breaks a main uniqueness constraint commits on the branch. `SHOW CONSTRAINT INFO` on a branch returns no rows.
+- Main's triggers don't fire for branch writes. `SHOW TRIGGERS` on a branch lists main's triggers.
+
+## Statements refused on a branch
+
+On a session on a branch, these statements fail with `Schema and storage-global operations are not allowed on a branch. Run it on main instead.`:
+
+- `CREATE INDEX` and `DROP INDEX` (label, label and property, edge type), `CREATE TEXT INDEX` and `CREATE VECTOR INDEX`;
+- `CREATE CONSTRAINT`, `DROP CONSTRAINT` and `schema.assert`;
+- `CREATE ENUM`, `CREATE TRIGGER`, `DROP TRIGGER` and `ENABLE TTL`;
+- `DROP ALL INDEXES`, `DROP ALL CONSTRAINTS`, `ANALYZE GRAPH` and `DROP GRAPH`;
+- `STORAGE MODE`, even to the current mode, and `RECOVER SNAPSHOT`.
+
+These fail with their own errors:
+
+| Statement | Error |
+|---|---|
+| `SHOW SCHEMA INFO` | `SHOW SCHEMA INFO on a branch is not in v1: schema info is tracked per storage engine, so main's does not include the branch's changes. Run it on main instead.` |
+| Text search procedures | The procedure name, then `Text search is not supported on a branch in v1. Run it on main instead.` |
+| `vector_search.search` | `vector_search.search: Vector search is not supported on a branch in v1. Run it on main instead.` |
+| `USING PARALLEL EXECUTION`, also with `USING BRANCH` | `USING PARALLEL EXECUTION is not supported on a branch in v1. Remove the directive, or run it on main.` |
+
+`vector_search.show_index_info` works on a branch. A refused statement leaves the session on the branch. The errors are client errors, so driver retry helpers don't rerun them.
+
+### Statements that run on main
+
+From a session on a branch, these statements succeed and act on the whole database:
+
+- `CREATE SNAPSHOT`, `SHOW SNAPSHOTS` and `SHOW NEXT SNAPSHOT`;
+- `FREE MEMORY` and `SET GLOBAL TRANSACTION ISOLATION LEVEL`;
+- `LOCK DATA DIRECTORY`, `DATA DIRECTORY LOCK STATUS` and `UNLOCK DATA DIRECTORY`.
+
+As on main, none of them runs in an explicit transaction.
+
+## Statements refused on main while branches exist
+
+While a database has at least one branch, main refuses:
+
+| Statement | Error |
+|---|---|
+| `CREATE ENUM`, `ALTER ENUM ... ADD VALUE`, `ALTER ENUM ... UPDATE VALUE` | `Cannot change enums while branches exist: in v1 each branch keeps its own copy of the enum store, so the change would not reach it. Drop all branches first.` |
+| `STORAGE MODE` to another mode | `Cannot switch storage mode while branches exist: it would replace the data every branch reads. Drop all branches first.` |
+| `DROP GRAPH`, `RECOVER SNAPSHOT` | `Cannot run this query while branches exist: it would replace the data every branch reads. Drop all branches first.` |
+
+The refusals also apply in explicit transactions and after a restart, and they leave main's data unchanged. Once `DROP BRANCH` removes the last branch, the statements run again. `STORAGE MODE` to the current mode succeeds.
+
+Index, constraint, trigger and TTL statements, `ANALYZE GRAPH`, `DROP ALL INDEXES`, `CREATE SNAPSHOT` and `FREE MEMORY` work on main while branches exist. In analytical mode, `CREATE BRANCH` fails with `Graph versioning requires IN_MEMORY_TRANSACTIONAL storage mode.`
+
+### Databases with branches
+
+- `RENAME DATABASE` keeps the branches: `SHOW BRANCHES FOR DATABASE` with the new name lists them.
+- `DROP DATABASE` deletes the database's branches, and a database created again with that name has only main.
+- With a session on one of its branches, `DROP DATABASE` without `FORCE` fails with `Cannot delete db2, it is currently being used.`
+- `DROP DATABASE ... FORCE` drops it anyway. That session's next query fails with an error that starts with `Database required for`.
+- While a session is on one of its branches, `SUSPEND DATABASE` fails with `Database db2 has active connections; cannot suspend while in use.`
+
+## Inspect a branch
+
+Switch to the branch with `USE BRANCH` first; `USING BRANCH` doesn't accept these statements.
+
+- `SHOW STORAGE INFO ON CURRENT DATABASE` shows the branch's `vertex_count`, `edge_count`, `average_degree` and `unreleased_delta_objects`, and ends with a `branch` row that holds the branch name.
+- Main's writes after the fork don't change the branch's counts. The memory, disk, storage mode, isolation level, `name` and `database_uuid` rows are the database's.
+- `SHOW STORAGE INFO ON DATABASE` shows the branch only for the session's own database. Plain `SHOW STORAGE INFO` is instance-level and has no `branch` row.
+- `SHOW INDEX INFO` lists the indexes main had at the fork. Its `count` column shows main's current counts.
+- `SHOW NODE_LABELS INFO` and `SHOW EDGE_TYPES INFO` list main's current names plus the branch's. They still need `--storage-enable-schema-metadata=true`.
+- `DUMP DATABASE` writes the branch's nodes and relationships and the indexes main had at the fork, without constraints or triggers. It also works in an explicit transaction.
+- `SHOW METRICS INFO` shows main's values.
+
+These results are the same after a restart. For example, on a branch `b` with one relationship and four nodes:
+
+```cypher
+USE BRANCH b;
+SHOW STORAGE INFO ON CURRENT DATABASE;
+```
+
+```plaintext copy=false
++-------------------------------+----------------------------------------+
+| storage info                  | value                                  |
++-------------------------------+----------------------------------------+
+| "name"                        | "memgraph"                             |
+| "database_uuid"               | "fd06a9e1-d452-4a66-8ab1-5eecaa969e8a" |
+| "state"                       | "HOT"                                  |
+| "storage_mode"                | "IN_MEMORY_TRANSACTIONAL"              |
+| "vertex_count"                | 4                                      |
+| "edge_count"                  | 1                                      |
+| "average_degree"              | 0.5                                    |
+| "unreleased_delta_objects"    | 0                                      |
+| "disk_usage"                  | "86.92KiB"                             |
+| "graph_memory_tracked"        | "1.68MiB"                              |
+| "query_memory_tracked"        | "5.44KiB"                              |
+| "vector_index_memory_tracked" | "0B"                                   |
+| "tenant_memory_tracked"       | "1.68MiB"                              |
+| "tenant_peak_memory_tracked"  | "1.68MiB"                              |
+| "tenant_memory_limit"         | "15.58GiB"                             |
+| "storage_isolation_level"     | "SNAPSHOT_ISOLATION"                   |
+| "health"                      | "ready"                                |
+| "branch"                      | "b"                                    |
++-------------------------------+----------------------------------------+
+```
+
+## Durability and recovery
+
+A branch and its committed writes survive a restart on the same data directory, and the branch accepts writes again. Sessions don't keep their branch: every new session starts on main.
+
+When you restart without `--experimental-enabled=versioning`, main works and every branch statement fails with the disabled error. A restart with the flag brings the branches back with their data.
+
+### Unavailable branches
+
+A branch that can't be recovered at startup stays listed with `status` `unavailable` and the cause in `status_reason`. Main and the other branches start as usual. Memgraph logs a warning that the branch `cannot be recovered and is unavailable`.
+
+| Cause | `status_reason` |
+|---|---|
+| The branch directory is missing | `The branch directory '<dir>' is missing, so the branch's committed writes are lost` |
+| The branch's WAL directory is missing | `The WAL directory '<dir>' is missing, so the branch's committed writes are lost` |
+| A finalized branch WAL file is damaged | `The finalized branch WAL file '<path>' is damaged: Couldn't read WAL magic and/or version` |
+| No valid license at startup | `no valid enterprise license at startup; restart with a valid license to recover it` |
+
+`USE BRANCH` and `USING BRANCH` on an unavailable branch fail with an error that starts with `Branch 'b1' is unavailable:` and gives the reason. The error ends with this advice:
+
+```plaintext copy=false
+To bring it back, restore them from a backup and restart Memgraph; to remove the branch and its files, run DROP BRANCH 'b1'.
+```
+
+`DROP BRANCH` also deletes the branch's directory. For a missing license, a restart with a valid license is enough.
+
+## Licensing
+
+Graph versioning needs a [Memgraph Enterprise license](/database/database-management/enterprise-license). Without one, `CREATE BRANCH` fails with `Graph versioning is an enterprise feature. A valid Memgraph Enterprise License is required.`
+
+- `SHOW BRANCHES`, `USE BRANCH main`, `USING BRANCH main` and `DROP BRANCH` still work.
+- Branch privileges can't be granted (`Access to advanced authentication features requires an enterprise, ai_platform, or oem license.`) and aren't enforced.
+- Without a valid license at startup, every branch is unavailable. Memgraph logs `no valid enterprise license at startup, its N branch(es) are unavailable`. `DROP BRANCH` works, and a restart with a valid license recovers the branches with their data.
+- When the license becomes invalid while Memgraph runs, branches stay available and readable. `USE BRANCH`, `SHOW BRANCHES` and `DROP BRANCH` work, writes on a branch fail with the license error, and writes on main work.
+
+## Replication
+
+Branches and replication don't work together:
+
+- On a REPLICA, every branch statement fails with `branch operations are refused on a REPLICA. Run them on the MAIN instance.`
+- With a branch in any database, `SET REPLICATION ROLE TO REPLICA` fails with `Cannot set the replication role to REPLICA while branches exist`. The error lists the databases with branches.
+- While any database has a branch, `REGISTER REPLICA` fails with `because branches exist: Graph Versioning branches are not supported with replication in v1.`
+- While replicas are registered, `CREATE BRANCH` fails with `Cannot create a branch while replicas are registered`.
+
+After `DROP BRANCH` removes every branch, the role change and `REGISTER REPLICA` succeed. After `DROP REPLICA`, `CREATE BRANCH` succeeds.
+
+## Metrics
+
+`SHOW METRICS INFO` and the Prometheus endpoint report three metrics of type `Versioning`, totals across all databases. See [monitoring](/database/database-management/monitoring).
+
+| Metric | Description |
+|---|---|
+| `VersioningBranchesCreated` | Counter, `memgraph_versioning_branches_created_total`: successful `CREATE BRANCH` statements. |
+| `VersioningBranchesDropped` | Counter, `memgraph_versioning_branches_dropped_total`: successful `DROP BRANCH` statements. |
+| `VersioningActiveBranches` | Gauge, `memgraph_versioning_active_branches`: branches that exist now, not counting branches of suspended databases. |
+
+- A failed `CREATE BRANCH` or `DROP BRANCH` changes no value.
+- `DROP DATABASE` lowers `VersioningActiveBranches` by its branch count without counting drops.
+- After a restart, both counters start at 0, and `VersioningActiveBranches` counts the restored branches.
+- With versioning off, the metrics are still reported, at 0.
+
