@@ -1,6 +1,6 @@
 ---
 title: Query metadata
-description: Learn how to access query statistics and notifications from the results of the queries you're running.
+description: Read query statistics, notifications and query timings from the metadata Memgraph sends with each query result over Bolt.
 ---
 
 import { Callout } from 'nextra/components'
@@ -8,14 +8,13 @@ import { Callout } from 'nextra/components'
 # Query metadata
 
 Bolt protocol specifies additional data that can be sent along with the
-requested results. Such data is called metadata and can be divided into two
-groups:
- - query statistics
- - notifications
+requested results. Such data is called metadata, and drivers expose it in the
+result summary. The metadata Memgraph sends includes:
 
-Both of these metadata can be accessed through `summary` map that is being sent
-along with the results of the query. Query statistics will be under `stats` key,
-and notifications under `notifications` key.
+- [query statistics](#query-statistics), under the `stats` key
+- [notifications](#notifications), under the `notifications` key
+- [query timings](#query-timings), under the `t_first`, `t_last`,
+  `parsing_time`, `planning_time` and `plan_execution_time` keys
 
 ## Query statistics
 
@@ -155,3 +154,70 @@ instead. For details, see [replication
 errors](/database/help-center/errors/replication#error-4).
 
 </Callout>
+
+## Query timings
+
+Memgraph reports how long the server spent on each query in the standard Bolt
+timing keys, so drivers can show it in the result summary. Both values are
+measured on the server, from when Memgraph receives the request to when it
+replies, in whole milliseconds. A value under 1 ms is reported as `0`.
+
+| Key | Sent in | What it measures |
+|---|---|---|
+| `t_first` | The reply to the query (`RUN`) | Time from receiving the query until its result is ready for the client to fetch, including parsing and planning. |
+| `t_last` | The summary that ends the result (the last `PULL` or `DISCARD` reply) | Time Memgraph spent producing and sending the records. |
+
+Memgraph produces records only when the client fetches them, so query
+execution counts toward `t_last`, not `t_first`. In more detail:
+
+- **Several batches:** `t_last` is the total over all of them, without the
+  time the client spends between batches.
+- **[Implicit (autocommit) transaction](/database/fundamentals/transactions):** `t_last`
+  also includes the commit.
+- **Unfinished result:** if the query fails while records are fetched, or the
+  client sends a Bolt `RESET` before fetching the whole result, no `t_last` is
+  sent.
+- **Bolt version before 3:** the connection gets the same values under
+  `result_available_after` and `result_consumed_after`.
+
+The summary that ends the result also carries Memgraph's own breakdown of the
+query: `parsing_time`, `planning_time` and `plan_execution_time`, in seconds as
+floating-point numbers. These are the values
+[mgconsole](/database/getting-started/cli#query-execution-time) prints with
+`-verbose_execution_info=true`. Drivers that expose only the standard summary
+fields don't show them.
+
+With the Neo4j Python driver, `t_first` and `t_last` are
+`result_available_after` and `result_consumed_after` on the summary, and
+Memgraph's own keys are in `summary.metadata`:
+
+```python
+from neo4j import GraphDatabase
+
+URI = "bolt://localhost:7687"
+AUTH = ("", "")
+
+with GraphDatabase.driver(URI, auth=AUTH) as client:
+    records, summary, keys = client.execute_query(
+        "UNWIND range(1, 100000) AS i RETURN i;",
+        database_="memgraph",
+    )
+
+    # Standard Bolt timings, in milliseconds
+    print("Available after:", summary.result_available_after, "ms")
+    print("Consumed after:", summary.result_consumed_after, "ms")
+
+    # Memgraph's own breakdown, in seconds
+    print("Plan execution:", summary.metadata["plan_execution_time"], "s")
+```
+
+The values depend on the machine. One run printed:
+
+```plaintext copy=false
+Available after: 1 ms
+Consumed after: 5 ms
+Plan execution: 0.004988293000000001 s
+```
+
+Before Memgraph 3.16, Memgraph didn't send `t_first` and `t_last`, so drivers
+showed no server timing for them (`None` in the Python driver).
