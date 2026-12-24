@@ -225,6 +225,8 @@ export default function AlgoliaSearch({ className, hero = false }: { className?:
   const [error, setError] = useState(false);
   const [focused, setFocused] = useState(false);
   const [isMac, setIsMac] = useState<boolean | null>(null);
+  // The hero placeholder doesn't fit on phones, so they get a shorter one.
+  const [narrow, setNarrow] = useState(false);
   // The Kapa widget loads after the page; check for it when the box is focused.
   const [kapaReady, setKapaReady] = useState(false);
   // The product of this page, searched unless the reader chose all products.
@@ -232,6 +234,15 @@ export default function AlgoliaSearch({ className, hero = false }: { className?:
   const [allProducts, setAllProducts] = useState(false);
   const scope = allProducts ? null : product;
   useEffect(() => setAllProducts(false), [router.pathname]);
+
+  useEffect(() => {
+    if (!hero) return;
+    const mq = window.matchMedia("(max-width: 639px)");
+    const update = () => setNarrow(mq.matches);
+    update();
+    mq.addEventListener("change", update);
+    return () => mq.removeEventListener("change", update);
+  }, [hero]);
 
   // "/" and Cmd/Ctrl+K focus the box, as in Nextra's search.
   useEffect(() => {
@@ -317,11 +328,11 @@ export default function AlgoliaSearch({ className, hero = false }: { className?:
             setKapaReady(typeof window.Kapa?.open === "function");
           }}
           onBlur={() => setFocused(false)}
-          placeholder={hero ? "Search the docs, or ask a question" : "Search documentation…"}
+          placeholder={hero ? (narrow ? "Search or ask a question" : "Search the docs, or ask a question") : "Search documentation…"}
           className={({ focus }) =>
             hero
               ? cn(
-                  "algolia-search-input h-[52px] w-full rounded-lg border bg-white pl-5 pr-14 text-base leading-6 text-[#231F20] shadow-[0_4px_16px_rgba(0,0,0,0.06)] outline-none transition-colors",
+                  "algolia-search-input h-[52px] w-full rounded-lg border bg-white px-4 sm:pl-5 sm:pr-14 text-base leading-6 text-[#231F20] shadow-[0_4px_16px_rgba(0,0,0,0.06)] outline-none transition-colors",
                   "border-[#E6E6E6] hover:border-[#B8B2B3] placeholder:text-[#646265]",
                   "dark:border-[#4A4445] dark:bg-[#2B2627] dark:text-[#F9F9F9] dark:hover:border-[#6B6566] dark:placeholder:text-[#BAB8BB]",
                   "[&::-webkit-search-cancel-button]:appearance-none"
