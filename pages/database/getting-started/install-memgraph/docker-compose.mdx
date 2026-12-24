@@ -1,6 +1,6 @@
 ---
 title: Docker Compose
-description: Experience Memgraph's integration with Docker Compose. Our dedicated documentation walks you through maximizing your graph computing capabilities.
+description: Run Memgraph and Memgraph Lab with Docker Compose, with volumes that keep your data when you remove or recreate the containers.
 ---
 
 import { Callout } from 'nextra/components'
@@ -8,9 +8,8 @@ import { Cards } from 'nextra/components'
 
 # Docker Compose
 
-If you define an application with **Docker Compose**, you can use that
-definition to run the application in CI, staging, or production environments.
-Here you can find `docker-compose.yml` files necessary to run
+The `docker-compose.yml` files on this page are for development and testing.
+They run
 [Memgraph with Memgraph Lab](#docker-compose-for-memgraph-and-memgraph-lab),
 [`memgraph-mage`](#docker-compose-for-memgraph-mage-image), and
 [`memgraph`](#docker-compose-for-memgraph-image). You can also find
@@ -20,8 +19,8 @@ Docker Compose configurations for [Memgraph Platform versions up to
 ## Docker Compose for Memgraph and Memgraph Lab
 
 This configuration runs Memgraph with MAGE (`memgraph/memgraph-mage`) and
-Memgraph Lab (`memgraph/lab`), with Memgraph Lab already set up to connect to
-Memgraph. It's the same setup the [installer](/database/getting-started#install-memgraph-platform)
+Memgraph Lab (`memgraph/lab`), with Lab connected to Memgraph. It's the same
+setup the [installer](/database/getting-started#install-memgraph-platform)
 starts.
 
 ```yaml
@@ -29,6 +28,9 @@ services:
   memgraph:
     image: memgraph/memgraph-mage:latest
     container_name: memgraph-mage
+    volumes:
+      - mg_lib:/var/lib/memgraph
+      - mg_log:/var/log/memgraph
     ports:
       - "7687:7687"
       - "7444:7444"
@@ -44,41 +46,54 @@ services:
     environment:
       - QUICK_CONNECT_MG_HOST=memgraph
       - QUICK_CONNECT_MG_PORT=7687
+
+volumes:
+  mg_lib:
+  mg_log:
 ```
 
 {<h3 id="key-features" className="custom-header">Key features</h3>}
 
 - **Memgraph MAGE**: The Memgraph database with the MAGE algorithms, set up
-  with port `7687` for the Bolt protocol and `7444` for sending logs to
-  Memgraph Lab. The log level is set to `TRACE`
-  to provide detailed output, which is invaluable for debugging and further
-  development.
+  with ports `7687` for the Bolt protocol and `7444` for the monitoring
+  WebSocket server, which Memgraph Lab uses to show Memgraph's logs. The log
+  level is `TRACE`, the most detailed level.
 
-- **Memgraph Lab**: A user-friendly visual interface that connects automatically
-  to the Memgraph service using predefined environment variables. It is
-  accessible through port `3000`, offering an intuitive environment for query
-  execution and data visualization.
+- **Volumes**: The `mg_lib` volume keeps the data in `/var/lib/memgraph`, so it
+  stays when you remove or recreate the container. The `mg_log` volume keeps
+  the log files from `/var/log/memgraph`. `docker compose down -v` deletes both
+  volumes, and the data with them.
 
-- **Service Dependency**: Configuration ensures that Memgraph Lab starts only
-  after the Memgraph database service is fully operational, establishing a
-  reliable service order and minimizing startup issues.
+- **Memgraph Lab**: The visual interface for running queries and exploring the
+  results, at `http://localhost:3000`. The `QUICK_CONNECT_MG_HOST` and
+  `QUICK_CONNECT_MG_PORT` environment variables connect it to the Memgraph
+  service.
+
+- **Service dependency**: `depends_on` starts Lab after the Memgraph container
+  starts, but doesn't wait until Memgraph accepts connections. To wait, add a
+  [health check](#health-check) to the Memgraph service and give
+  `depends_on` a condition:
+
+  ```yaml
+  lab:
+    depends_on:
+      memgraph:
+        condition: service_healthy
+  ```
 
 {<h3 id="configuration" className="custom-header">Configuration</h3>}
 
-- This configuration is primarily optimized for development and testing
-  environments. For production deployments, it's recommended to customize the
-  configuration according to specific security and performance requirements.
-  
-- In this Docker Compose file, the `command` directive is used to specify the
-  configuration flags that should be set when the container starts. In this
-  example, the specified command `--log-level=TRACE` sets the log level to
-  TRACE. The `--log-level=TRACE` option in the Memgraph service enables detailed
-  logging. This setting is adjustable to suit different phases of development
-  and testing, providing flexibility in monitoring and troubleshooting. 
+- This configuration is for development and testing. For production, adjust it
+  to your security and performance requirements.
+
+- The `command` directive sets the configuration flags Memgraph starts with.
+  Here, `--log-level=TRACE` turns on the most detailed logging. Set a higher
+  level, such as `--log-level=WARNING`, for less output.
 
 <Callout>
   
-If you wish to set more than one configuration flag, use the following syntax: <br/>
+To set more than one configuration flag, use this syntax:
+
 `command: ["--setting-name1=value1", "--setting-name2=value2"]`
 
 </Callout>
@@ -107,6 +122,7 @@ services:
     volumes:
       - mg_lib:/var/lib/memgraph
       - mg_log:/var/log/memgraph
+      - mg_etc:/etc/memgraph
     ports:
       - "7687:7687"
       - "7444:7444"
@@ -119,19 +135,29 @@ volumes:
 
 The port `7687` is used for communication with Memgraph via Bolt protocol, while
 the port `7444` is there so that you can see logs from Memgraph inside the
-Memgraph Lab application. We specified three useful volumes:
+Memgraph Lab application. The file mounts three volumes:
 
-- `mg_lib` - directory containing data that enables data persistency
-- `mg_log` - directory containing log files
-- `mg_etc` - directory containing the configuration file
+- `mg_lib` - `/var/lib/memgraph`, the data, so it stays when you remove or
+  recreate the container
+- `mg_log` - `/var/log/memgraph`, the log files
+- `mg_etc` - `/etc/memgraph`, the configuration directory with
+  `memgraph.conf` and the SSL certificates
 
-The exact location of the local directories depends on your specific setup.
+The first time Docker creates the `mg_etc` volume, it copies the image's
+`/etc/memgraph` into it. A bind mount, such as `./etc:/etc/memgraph`, starts
+empty instead, so Memgraph has no `memgraph.conf`. Flags in `command` override
+the values in `memgraph.conf`.
 
-We recommend using the `command` option to customize [Memgraph's runtime
-flags](/database/database-management/configuration) instead of setting them through
-`entrypoint`. This approach enhances your flexibility and aligns with Docker
-best practices, allowing you to easily adjust your container's behavior without
-altering its foundational settings.
+After you upgrade the image, Memgraph still reads the old `memgraph.conf` from
+the volume. To use the new image's file, remove the volume before you start the
+new image: `docker volume rm PROJECT_mg_etc`, where `PROJECT` is the Compose
+project name (by default, the name of the folder with `docker-compose.yml`).
+Docker decides where the volumes are stored on the host.
+
+Set [Memgraph's configuration
+flags](/database/database-management/configuration) with the `command` option,
+not `entrypoint`. The image's entrypoint starts Memgraph, and `command` passes
+the flags to it.
 
 In the above example,
 you can see how to set `--log-level` to `TRACE`. Since the MAGE library is
@@ -151,6 +177,7 @@ services:
     volumes:
       - mg_lib:/var/lib/memgraph
       - mg_log:/var/log/memgraph
+      - mg_etc:/etc/memgraph
     command: ["--log-level=TRACE"]
 volumes:
   mg_lib:
@@ -160,27 +187,37 @@ volumes:
 
 The port `7687` is used for communication with Memgraph via Bolt protocol, while
 the port `7444` is there so that you can see logs from Memgraph inside the
-Memgraph Lab application. We specified three useful volumes:
+Memgraph Lab application. The file mounts three volumes:
 
-- `mg_lib` - directory containing data that enables data persistency
-- `mg_log` - directory containing log files
-- `mg_etc` - directory containing the configuration file
+- `mg_lib` - `/var/lib/memgraph`, the data, so it stays when you remove or
+  recreate the container
+- `mg_log` - `/var/log/memgraph`, the log files
+- `mg_etc` - `/etc/memgraph`, the configuration directory with
+  `memgraph.conf` and the SSL certificates
 
-The exact location of the local directories depends on your specific setup.
+The first time Docker creates the `mg_etc` volume, it copies the image's
+`/etc/memgraph` into it. A bind mount, such as `./etc:/etc/memgraph`, starts
+empty instead, so Memgraph has no `memgraph.conf`. Flags in `command` override
+the values in `memgraph.conf`.
 
-We recommend using the `command` option to customize [Memgraph's runtime
-flags](/database/database-management/configuration) instead of setting them through
-`entrypoint`. This approach enhances your flexibility and aligns with Docker
-best practices, allowing you to easily adjust your container's behavior without
-altering its foundational settings.
+After you upgrade the image, Memgraph still reads the old `memgraph.conf` from
+the volume. To use the new image's file, remove the volume before you start the
+new image: `docker volume rm PROJECT_mg_etc`, where `PROJECT` is the Compose
+project name (by default, the name of the folder with `docker-compose.yml`).
+Docker decides where the volumes are stored on the host.
+
+Set [Memgraph's configuration
+flags](/database/database-management/configuration) with the `command` option,
+not `entrypoint`. The image's entrypoint starts Memgraph, and `command` passes
+the flags to it.
 
 In the above example, you can see how to set `--log-level` to `TRACE`. Since this image doesn't have
 the MAGE library included, you won't be able to use graph algorithms.
 
 > Want to see applications built with Memgraph and Docker Compose? Check out
-> [Memgraph's Github](https://github.com/memgraph) repositories.
+> [Memgraph's GitHub](https://github.com/memgraph) repositories.
 
-## Configuring user authentication in Docker Compose
+## User authentication in Docker Compose
 
 When setting up Memgraph with Docker Compose, you can use environment variables
  `MEMGRAPH_USER` and
@@ -217,6 +254,9 @@ services:
       - "7687:7687"
       - "7444:7444"
     command: ["--log-level=TRACE"]
+    volumes:
+      - mg_lib:/var/lib/memgraph
+      - mg_log:/var/log/memgraph
     environment:
       - MEMGRAPH_USER=testuser123
       - MEMGRAPH_PASSWORD=t123
@@ -231,6 +271,10 @@ services:
     environment:
       - QUICK_CONNECT_MG_HOST=memgraph
       - QUICK_CONNECT_MG_PORT=7687
+
+volumes:
+  mg_lib:
+  mg_log:
 ```
 
 <Callout type="warning">
@@ -240,14 +284,14 @@ equals sign (`=`). Including spaces can cause the variables to be misinterpreted
 or ignored by Docker, leading to unexpected behavior.
 
 Correct format:
-```
+```yaml
 environment:
   - MEMGRAPH_USER=testuser123
   - MEMGRAPH_PASSWORD=t123
 ```
 
 Incorrect format (will not work):
-```
+```yaml
 environment:
   - MEMGRAPH_USER = testuser123
   - MEMGRAPH_PASSWORD = t123
@@ -255,7 +299,7 @@ environment:
 
 </Callout>
 
-## Issues when running Memgraph and Lab within the same Docker compose
+## Memgraph and Lab in the same Docker Compose file
 
 When running both Memgraph and Lab services within the same Docker Compose file,
 the `QUICK_CONNECT_MG_HOST` environment variable should be set to the name of
@@ -283,9 +327,7 @@ enabling the direct communication between the Lab and Memgraph services. You can
 also use the `QUICK_CONNECT_MG_PORT` environment variable to specify the quick
 connect port number, e.g. `QUICK_CONNECT_MG_PORT: 7688`
 
----
-
-## Adding a health check
+## Health check
 
 Including a health check in your Docker Compose configuration for Memgraph helps
 ensure that the container is not only up but also operational. Below is one
@@ -306,7 +348,14 @@ services:
       timeout: 5s
       retries: 3
       start_period: 0s
+    volumes:
+      - mg_lib:/var/lib/memgraph
+      - mg_log:/var/log/memgraph
     command: ["--log-level=TRACE"]
+
+volumes:
+  mg_lib:
+  mg_log:
 ```
 
 Here is what this `healthcheck` does:
@@ -319,12 +368,21 @@ Here is what this `healthcheck` does:
   every 10 seconds.
 - `timeout`: Sets the maximum time allowed for the health check to run. If the
   test command exceeds 5 seconds, the check is considered to have failed.
-- `retries`: Defines how many times the health check will retry upon failure
-  before considering the service unhealthy. Here, it will try three times.
+- `retries`: Sets how many failed checks in a row mark the container as
+  unhealthy. Here, it's three.
 - `start_period`: Sets the initialization period during which the health check
   command failures are considered to be setup failures rather than an unhealthy
   container. This is set to 0s, meaning it starts checking immediately at
   container start-up.
+
+If you set `MEMGRAPH_USER` and `MEMGRAPH_PASSWORD`, add the same credentials to
+the check, or it fails with `Authentication failure` and the container is
+marked unhealthy:
+
+```yaml
+    healthcheck:
+      test: ["CMD-SHELL", "echo 'RETURN 0;' | mgconsole --username=testuser123 --password=t123 || exit 1"]
+```
 
 ## Docker Compose for Memgraph Platform image up to version 2.14
 
@@ -363,6 +421,7 @@ services:
     volumes:
       - mg_lib:/var/lib/memgraph
       - mg_log:/var/log/memgraph
+      - mg_etc:/etc/memgraph
     env_file:
       - /path_to/.env  # Replace this with the actual path to your .env file
     entrypoint: ["/usr/bin/supervisord"]
@@ -374,14 +433,14 @@ volumes:
 
 and your `.env` file contains configuration flags you want to set:
 
-```
+```plaintext
 MEMGRAPH="--log-level=TRACE"
 ```
 
 The port `7687` is used for communication with Memgraph via Bolt protocol. The
 port `3000` is exposed because Memgraph Lab will be running as a web application
 on  `localhost:3000`, while the port `7444` is there so that you can see logs
-from Memgraph inside Memgraph Lab. We specified three useful volumes:
+from Memgraph inside Memgraph Lab. The file has three volumes:
 
 - `mg_lib` - directory containing data that enables data persistency
 - `mg_log` - directory containing log files
