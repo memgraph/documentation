@@ -538,6 +538,8 @@ function build() {
     '  `/plugin marketplace add memgraph/marketplace`, then `/plugin install memgraph@memgraph`.',
     '  In Codex: `codex plugin marketplace add memgraph/marketplace`, then `codex plugin add memgraph@memgraph`.',
     `  Skill list: ${SITE}/database/getting-started/coding-with-ai/plugins.md.`,
+    '  Source: https://github.com/memgraph/skills (skills and plugin manifests) and',
+    '  https://github.com/memgraph/marketplace (plugin marketplace).',
     '- If what you know about Memgraph may be out of date, check what changed first.',
     '  Some old commands still run but return different results: since 3.11, node and',
     '  relationship counts come from `SHOW STORAGE INFO ON CURRENT DATABASE`.',

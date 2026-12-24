@@ -33,7 +33,7 @@ Each property can store a single value, and it is not possible to have multiple
 properties with the same name on a single graph element. But, the same property
 names can be found across multiple graph elements.
 
-There are **no restrictions on the number of propertie**s that can be stored in
+There are **no restrictions on the number of properties** that can be stored in
 a single graph element. The only restriction is that the values must be of the
 supported types. There is **no hard limit** on the size or complexity of data
 values either - the only practical limit is the **amount of available RAM
@@ -122,7 +122,7 @@ A map projection begins with the variable bound to the graph entity that’s to
 be projected from, and contains a body of comma-separated map elements enclosed
 by `{` and `}`.
 
-```cypher
+```cypher template
 map_variable {map_element, [, ...n]}
 ```
 
@@ -302,7 +302,7 @@ with each field in `[]` marked optional.
 |  M   |   Minutes   |
 |  S   |   Seconds   |
 
-When using strings, only the last filed can be a double, e.g., `P2DT2.5H`.
+When using strings, only the last field can be a double, e.g., `P2DT2.5H`.
 
 Example:
 
@@ -353,28 +353,21 @@ CREATE (:F1Laps {lap: duration({day:1, hour: 2, minute:3, second:4})});
 ```
 
 ```cypher
-MATCH (f:F1Laps) RETURN f.lap.day;
-// Result
->> 1
+MATCH (f:F1Laps)
+WHERE f.lap = duration({day: 1, hour: 2, minute: 3, second: 4})
+RETURN f.lap.day AS day, f.lap.hour AS hour, f.lap.minute AS minute, f.lap.second AS second;
 ```
 
-```cypher
-MATCH (f:F1Laps) RETURN f.lap.hour;
-// Result
->> 2
+```plaintext copy=false
++--------+--------+--------+--------+
+| day    | hour   | minute | second |
++--------+--------+--------+--------+
+| 1      | 2      | 123    | 7384   |
++--------+--------+--------+--------+
 ```
 
-```cypher
-MATCH (f:F1Laps) RETURN f.lap.minute;
-// Result
->> 123 // The value without days is 2 hours and 3  minutes, that is 123 minutes
-```
-
-```cypher
-MATCH (f:F1Laps) RETURN f.lap.second;
-// Result
->> 7384 // The value without days is 2 hours, 3 minutes and 4 seconds, that is 7384 seconds
-```
+`minute` is 123 because the value without days is 2 hours and 3 minutes, and
+`second` is 7384 because it is 2 hours, 3 minutes and 4 seconds.
 
 ### Date
 
@@ -401,8 +394,15 @@ Example:
 CREATE (:Person {birthday: date("1947-07-30")});
 ```
 
-You can also call `date` without arguments. This effectively sets the date field
-to the current date of the calendar (UTC clock).
+You can also call `date()` without arguments to get the current date in the
+[database timezone](#database-timezone), which is UTC by default.
+
+To get the current date in another timezone, pass `date()` the current time in
+that timezone:
+
+```cypher
+RETURN date(datetime({timezone: "Asia/Tokyo"})) AS todayInTokyo;
+```
 
 **Maps**
 
@@ -455,8 +455,8 @@ digits represent milliseconds, and the last 3 digits microseconds. For example,
 the string `T22:10:32.300600` specifies `300` milliseconds and `600`
 microseconds.
 
-You can call `localTime` without arguments. This effectively sets the time field
-to the current time of the calendar (UTC clock).
+You can call `localTime()` without arguments to get the current time in the
+[database timezone](#database-timezone), which is UTC by default.
 
 **Maps**
 
@@ -537,8 +537,8 @@ Example:
 CREATE (:Flights {AIR123: localDateTime("2021-10-05T14:15:00")});
 ```
 
-You can call `localDateTime` without arguments. This effectively sets the date
-and time fields to the current date and time of the calendar.
+You can call `localDateTime()` without arguments to get the current date and time
+in the [database timezone](#database-timezone), which is UTC by default.
 
 **Maps**
 
@@ -573,6 +573,9 @@ MATCH (f:Flights) RETURN f.AIR123.year;
 #### Database timezone
 
 `LocalDateTime` uses the set database timezone to properly convert between system time (UTC) and local (user) time.
+The `date()`, `localTime()` and `localDateTime()` functions called without
+arguments also use it. The `datetime()` function doesn't: without arguments, it
+returns the current time in UTC.
 
 The timezone can be defined via:
 1. `--timezone` command-line argument
@@ -629,7 +632,7 @@ Maps for constructing `ZonedDateTime` values may have the following fields:
      - `1` for `month` and `day`. 
 - If the `timezone` is omitted, it defaults to UTC. 
 - If all numeric fields are omitted and only the `timezone` is specified, then a `datetime`
-represents the **current time** in the that timezone.
+represents the **current time** in that timezone.
 
 There are two options for the `timezone` field:
 * string: timezone name from the
@@ -671,6 +674,29 @@ Example:
 ```cypher
 MATCH (f: Flight) RETURN f.AIR123.timezone;
 ```
+
+**Convert to UTC**
+
+A `ZonedDateTime` value keeps the timezone it was created with. To convert it to
+UTC, subtract a fixed UTC value from it, then add the resulting duration back to
+the fixed UTC value:
+
+```cypher
+WITH datetime("2026-12-10T04:00:00+02:00") AS departure,
+     datetime("1970-01-01T00:00:00Z") AS epoch
+RETURN epoch + (departure - epoch) AS departureInUtc;
+```
+
+```plaintext copy=false
++----------------------------------------+
+| departureInUtc                         |
++----------------------------------------+
+| 2026-12-10 02:00:00.000000000[Etc/UTC] |
++----------------------------------------+
+```
+
+Use this only to convert to UTC. In a timezone with daylight saving time, adding
+a duration keeps the local clock time, so the result can be an hour off.
 
 ### Temporal type arithmetic
 
@@ -771,7 +797,7 @@ Examples:
 ```cypher
 CREATE (:Machine {status: Status::Good});
 CREATE (:Machine {status: Status::Okay});
-MATCH (n:Machine) WHERE n.status = Status::Bad RETURN n;
+MATCH (n:Machine) WHERE n.status = Status::Poor RETURN n;
 ```
 
 Enum values compare with `=` and `<>`, but they have no order, so `<`,
@@ -930,16 +956,16 @@ don't match then the function returns null.
 
 Example of the distance between two points in WGS-84 2D:
 ```cypher
-  WITH point({longitude: 51.51, latitude: -0.12}) as london,
-       point({longitude: 45.82, latitude: 15.97}) as zagreb
+  WITH point({longitude: -0.12, latitude: 51.51}) as london,
+       point({longitude: 15.97, latitude: 45.82}) as zagreb
   RETURN point.distance(london, zagreb) AS result;
 ```
 ```plaintext
-+----------------------------+
-| result                     |
-+----------------------------+
-| 1.88621e+06                |
-+----------------------------+
++-------------+
+| result      |
++-------------+
+| 1.33949e+06 |
++-------------+
 ```
 
 Example of the distance between two points in 2D Cartesian space:
@@ -961,7 +987,7 @@ Example of the distance between two points in 2D Cartesian space:
 
 The point.withinbbox function returns whether the given `point` is inside or on
 the edge of the bounding box created by `lower_left_corner` and
-`upper_right_corner`. For WGS-84 points this also works if crossing the the
+`upper_right_corner`. For WGS-84 points this also works if crossing the
 international date line.
 
 {<h5 className="custom-header"> Usage: </h5>}
