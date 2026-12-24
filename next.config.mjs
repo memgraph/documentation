@@ -30,6 +30,11 @@ export default withNextra({
         permanent: true
       },
       {
+        source: '/memgraph-zero/memgql/schema-file',
+        destination: '/memgraph-zero/memgql/catalog-file',
+        permanent: true
+      },
+      {
         source: '/preview/:path*',
         destination: '/memgraph-zero/:path*',
         permanent: true

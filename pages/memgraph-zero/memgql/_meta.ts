@@ -3,7 +3,7 @@ export default {
   "use-cases": "Use Cases",
   "features": "Features",
   "connect": "Connect",
-  "schema-file": "Schema File",
+  "catalog-file": "Catalog file",
   "multiple-graphs": "Multiple Graphs",
   "complete": "Docker Compose",
   "reference": "Reference",

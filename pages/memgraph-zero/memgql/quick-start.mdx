@@ -150,7 +150,7 @@ environment variables and connector-specific settings.
 A mapping describes how a relational backend's tables appear as graph labels and
 relationship types: node labels over tables (`vertices`), edge types over
 association tables (`edges`). The full field reference is on the
-[Schema File](/memgraph-zero/memgql/schema-file) page. The example below is a
+[Catalog file](/memgraph-zero/memgql/catalog-file) page. The example below is a
 standalone mapping body, the shape `MAPPING_FILE` expects.
 
 Create a mapping file:
@@ -224,16 +224,22 @@ cat > mapping.json << 'EOF'
 EOF
 ```
 
-## Connecting your data with a schema file
+## Connecting your data with a catalog file
 
-Declare your backends and the graphs over them in one file, boot from it, and
-query straight away, then add more whenever you need.
+Declare how to reach your backends in one file and the graphs over them in
+another, boot from them, and query straight away, then add more whenever you
+need.
 
-### 1. Write a schema file
+### 1. Write the connections file and the catalog file
 
-A schema file declares the backends (`connectors`) and the graphs mapped over
-them. Here is a minimal `schema.json` with one Memgraph connector and an
-`engineering` graph over the data you seeded above:
+Create a directory for the two files:
+
+```bash
+mkdir memgql
+```
+
+The connections file says how to reach each backend. Save this as
+`memgql/connections.json`, for the Memgraph you seeded above:
 
 ```json
 {
@@ -244,6 +250,20 @@ them. Here is a minimal `schema.json` with one Memgraph connector and an
       "connection": {
         "uri": "memgraph-dev:7687"
       }
+    }
+  ]
+}
+```
+
+The catalog file names the same connector and maps the graphs over it. Save
+this as `memgql/catalog.json`, with an `engineering` graph over the data you seeded:
+
+```json
+{
+  "connectors": [
+    {
+      "name": "mg",
+      "type": "memgraph"
     }
   ],
   "graphs": [
@@ -278,20 +298,38 @@ them. Here is a minimal `schema.json` with one Memgraph connector and an
 }
 ```
 
-See the [Schema File](/memgraph-zero/memgql/schema-file) page for every field.
+See the [Catalog file](/memgraph-zero/memgql/catalog-file) page for every field.
 
-### 2. Boot from it
+### 2. Boot from them
 
-Point MemGQL at the file. Every connector connects and every graph registers at
-startup, with no further setup. This reuses the Memgraph you started above, so
-stop the MemGQL container you started earlier (Ctrl-C) to free port 7688:
+MemGQL keeps its graphs in a **catalog store**, a Memgraph of its own. Start one:
+
+```bash
+docker run -d --rm \
+    --name memgql-catalog-store \
+    --network memgql-net \
+    memgraph/memgraph:3.14.0
+```
+
+Then point MemGQL at the store and the two files. Every connector connects and
+every graph registers at startup, with no further setup. This reuses the
+Memgraph you started above, so stop the MemGQL container you started earlier
+(Ctrl-C) to free port 7688:
 
 ```bash
 docker run --rm -p 7688:7688 \
     --network memgql-net \
-    -v "$(pwd)/schema.json:/data/schema.json" \
-    memgraph/memgql:latest --schema=/data/schema.json
+    -v "$(pwd)/memgql:/data" \
+    memgraph/memgql:latest \
+    --catalog-store=bolt://memgql-catalog-store:7687 \
+    --connections=/data/connections.json \
+    --import-catalog=/data/catalog.json
 ```
+
+The catalog file is imported once, into the empty store. This store has no
+volume, so it is gone when you stop it; see
+[Booting from a catalog file](/memgraph-zero/memgql/catalog-file#booting-from-a-catalog-file)
+for one that lasts.
 
 ### 3. Query
 
@@ -307,8 +345,8 @@ MATCH (d:Developer)-[:WRITES]->(l:Language) RETURN d.name, l.name LIMIT 5;
 
 ### 4. Add more backends at runtime
 
-Register more connectors and graphs live, without a restart. Changes persist
-back to `schema.json`. For example, with a PostgreSQL reachable on the same
+Register more connectors and graphs live, without a restart. Graphs persist in
+the catalog store, and connections in `connections.json`. For example, with a PostgreSQL reachable on the same
 network, add it and map a `store` graph over one of its tables:
 
 ```gql

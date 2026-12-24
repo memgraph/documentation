@@ -1,50 +1,93 @@
 ---
-title: Schema File
-description: Boot MemGQL from a single JSON file that declares connectors and the named graphs mapped over them.
+title: Catalog file
+description: Boot MemGQL from a connections file and a catalog file that declares the named graphs mapped over your connectors.
 ---
 
-# Schema File
+# Catalog file
 
 MemGQL federates one or more backends behind a single Bolt endpoint and exposes
-them as **named graphs** you query with GQL / openCypher. A schema file is the
-one place that declares both halves of that setup:
+them as **named graphs** you query with GQL / openCypher:
 
 > **A connector is a connection. A graph is a mapping laid over connectors.
 > You query graphs; routing figures out which backend to hit.**
 
-Everything in the file can also be created at runtime with
-[DDL](/memgraph-zero/memgql/reference#graph-management-query-syntax); the schema
-file is the boot-time equivalent, and runtime changes persist back to it.
+The two halves live in different places:
 
-## Booting from a schema file
+| What | Where | Lifetime |
+|------|-------|----------|
+| How to reach each connector: address and credentials | the **connections file** (`--connections`) | belongs to the deployment; read at every start |
+| Graphs, ontologies, and each connector's name and type | the **catalog store**, a Memgraph of its own (`--catalog-store`) | kept and versioned by MemGQL |
 
-Run MemGQL in Docker: mount the schema file and pass its container path.
+A **catalog file** is a copy of the second half as one JSON file. Import it into
+an empty store to set a deployment up, and export it to back one up or move it.
+It never holds a credential, so the same file works in every environment.
+
+Everything in it can also be created at runtime with
+[DDL](/memgraph-zero/memgql/reference#graph-management-query-syntax), which
+writes to the catalog store.
+
+## Booting from a catalog file
+
+Start a Memgraph for the catalog store. It holds nothing but MemGQL's catalog,
+so give it a volume and don't use it as a data source:
+
+```bash
+docker network create memgql-net
+
+docker run -d --name memgql-catalog-store \
+  --network memgql-net \
+  -v memgql-catalog-store:/var/lib/memgraph \
+  memgraph/memgraph:3.14.0
+```
+
+Put `connections.json` and `catalog.json` in a directory named `memgql`, then run
+MemGQL with both files and the store. Mount the directory, not the single files:
+`ADD CONNECTOR` replaces the connections file, which Docker refuses for a file
+mounted on its own.
 
 ```bash
 docker run --rm -p 7688:7688 \
-  -v "$(pwd)/schema.json:/data/schema.json" \
-  memgraph/memgql:latest --schema=/data/schema.json
+  --network memgql-net \
+  -v "$(pwd)/memgql:/data" \
+  memgraph/memgql:latest \
+  --catalog-store=bolt://memgql-catalog-store:7687 \
+  --connections=/data/connections.json \
+  --import-catalog=/data/catalog.json
 ```
 
-`--schema` (or the `SCHEMA_FILE` env var) is all you need; it implies
-multi-connector mode. MemGQL listens on `0.0.0.0:7688` by default — every
-interface, as Memgraph does — so the published port reaches it without further
-configuration. To accept local connections only, set
+`--connections` implies multi-connector mode. MemGQL listens on `0.0.0.0:7688`
+by default — every interface, as Memgraph does — so the published port reaches
+it without further configuration. To accept local connections only, set
 `BOLT_LISTEN_ADDR=127.0.0.1:7688` or pass `--bolt-address=127.0.0.1` (see
 [Configuration](/memgraph-zero/memgql/reference#configuration-reference)).
-Run MemGQL on the same Docker network as the backends its connectors reference.
+Run MemGQL on the same Docker network as the store and the backends its
+connectors reference.
 
 Every connector connects and every graph registers at boot, so no `CONNECT` or
-`USE` is required to start querying. Runtime DDL writes the updated catalog back
-to this file atomically, so a restart reloads the same state with no replay
-(credentials stay on disk but are masked in `EXPORT SCHEMA`).
+`USE` is required to start querying.
 
-The file is validated at boot. A malformed mapping (for example a relational
-edge missing `metaFields.from` / `metaFields.to`, or the legacy `nodes` /
-`id_column` format) is rejected with an actionable error before the server
-starts serving.
+- **`--import-catalog` fills an empty store only.** When the store already holds
+  a graph or an ontology, MemGQL logs a warning, imports nothing and starts on
+  what the store has. You can leave the flag set across restarts.
+- **Later edits to the catalog file change nothing.** Change graphs with DDL, or
+  import the file into a new, empty store.
+- **One MemGQL process owns a store.** A second one is refused with
+  `store_locked` until the first stops.
+- **Multi-connector mode doesn't start without a store.** The refusal is
+  `no_catalog_store`. Single-connector modes such as
+  `CONNECTOR_TYPE=memgraph-gql` have no catalog and need none.
 
-The file has two top-level sections:
+`IMPORT CATALOG FROM FILE '<path>'` does the same import at runtime, and
+`EXPORT CATALOG TO '<path>'` writes the store's current graphs, ontologies and
+connector names as a catalog file.
+
+The catalog file is validated before anything is stored. A malformed mapping
+(for example a relational edge missing `metaFields.from` / `metaFields.to`, or
+the legacy `nodes` / `id_column` format) is rejected with an actionable error
+before the server starts serving.
+
+A catalog file holds `connectors` and `graphs`, and an optional `ontologies`
+list:
 
 ```json
 {
@@ -56,10 +99,11 @@ The file has two top-level sections:
 An optional `_comment` string is allowed at the top level and on each graph for
 free-text notes; it is ignored at load.
 
-## A minimal schema
+## A minimal catalog
 
-The smallest useful file is one connector and one vertex: a label mapped to a
-table by its primary-key column.
+The smallest useful setup is one connector and one vertex: a label mapped to a
+table by its primary-key column. `connections.json` says how to reach the
+connector:
 
 ```json
 {
@@ -68,8 +112,21 @@ table by its primary-key column.
       "name": "pg",
       "type": "postgres",
       "connection": {
-        "uri": "postgresql://demo:demo@localhost:5432/demo"
+        "uri": "postgresql://demo:demo@postgres-dev:5432/demo"
       }
+    }
+  ]
+}
+```
+
+`catalog.json` names it and maps the graph over it:
+
+```json
+{
+  "connectors": [
+    {
+      "name": "pg",
+      "type": "postgres"
     }
   ],
   "graphs": [
@@ -101,7 +158,7 @@ table by its primary-key column.
 }
 ```
 
-Boot it, then query the label by name:
+Boot from them, then query the label by name:
 
 ```gql
 MATCH (p:Product) RETURN p.title LIMIT 5;
@@ -112,7 +169,8 @@ The sections below are the full field reference for each block.
 ## `connectors`
 
 A connector is a **pure connection**: how to reach a backend, and nothing about
-graph shape. `catalogs` is accepted as an alias for `connectors`.
+graph shape. The catalog file lists each connector's `name` and `type`. The
+connections file has the same entry with its `connection`:
 
 ```json
 {
@@ -132,7 +190,13 @@ graph shape. `catalogs` is accepted as an alias for `connectors`.
 |--------------|----------|-------------|
 | `name`       | yes      | Referenced by graphs and DDL. |
 | `type`       | yes      | Backend type (see below). |
-| `connection` | yes      | A **native** connection block (see fields below). JDBC-style keys (`jdbc`, `driverClass`, …) are rejected. |
+| `connection` | connections file only | A **native** connection block (see fields below). JDBC-style keys (`jdbc`, `driverClass`, …) are rejected. |
+
+A connections file that holds graphs or ontologies is refused, and so is a
+catalog file that holds a connection. A connector in the store with no
+connection here isn't connected: only the graphs that read it fail, with
+`connection_missing`. `ADD CONNECTOR` and `DROP CONNECTOR` write the entry they
+name to the connections file and leave the others as they are.
 
 Every `connection` field is optional; supply what a given backend needs:
 
@@ -178,9 +242,6 @@ single graph may span **several** connectors.
 }
 ```
 
-> **Single-graph shorthand:** put `vertices` / `edges` at the top level instead
-> of a `graphs` block and you get one implicit graph named `default`.
-
 ### Access mode
 
 A graph entry optionally declares `"accessMode": "readOnly" | "readWrite"`
@@ -188,7 +249,7 @@ A graph entry optionally declares `"accessMode": "readOnly" | "readWrite"`
 [refused before any backend sees them](/memgraph-zero/memgql/reference#access-modes);
 an unknown value is refused at load, so a typo cannot silently leave a replica
 writable. `ALTER GRAPH <name> SET READ ONLY | READ WRITE` flips the mode at
-runtime and persists it back to this file; `EXPORT SCHEMA` round-trips it.
+runtime and persists it in the catalog store; `EXPORT SCHEMA` round-trips it.
 
 ```json
 {
@@ -236,7 +297,7 @@ set) keeps its attributes and renames, and a declared relationship type keeps
 exactly its declared pairs, so declaring an element is how you restrict or
 refine what discovery exposes. An edge may name a vertex that is discovered
 later, as above, as long as exactly one connector is discovered from. `EXPORT
-SCHEMA` and the persisted file write the `discover` entry back, not the
+SCHEMA` and `EXPORT CATALOG` write the `discover` entry, not the
 discovered elements. Memgraph must run with `--schema-info-enabled`;
 `discover` is refused on a relational connector (declare the tables, or draft
 them with `GENERATE MAPPING FOR CONNECTOR`).
@@ -946,15 +1007,16 @@ the runtime DDL that builds the same catalog live.
 
 ## Glossary
 
-Every name a schema file can contain, grouped by where it appears.
+Every name a catalog file or a connections file can contain, grouped by where it
+appears.
 
 ### Top level
 
 | Name | Meaning |
 |------|---------|
-| `connectors` | The backends to connect to, shared by all graphs. Alias: `catalogs`. |
+| `connectors` | The backends the graphs read, shared by all graphs. |
 | `graphs` | Named graphs, each with its own `vertices` and `edges`. |
-| `vertices` / `edges` | At the top level instead of `graphs`: one implicit graph named `default`. |
+| `ontologies` | Ontologies to store, each with a `name` and a `file` (a hygm model). A graph uses one with `"ontology": {"stored": "<name>"}`. |
 | `_comment` | Free-text note, allowed at the top level and on a graph. |
 
 ### Connector (`connectors[]`)
@@ -963,7 +1025,7 @@ Every name a schema file can contain, grouped by where it appears.
 |------|---------|
 | `name` | The id sources use to point at this connector. |
 | `type` | Backend kind, for example `postgres` or `memgraph`. |
-| `connection` | How to reach the backend. |
+| `connection` | How to reach the backend. In the connections file only. |
 | `connection.uri` / `path` | Connection string, or a file location for file-backed backends. |
 | `connection.user` / `password` | Credentials. |
 | `connection.database` / `schema` / `catalog` | The **physical** namespace the connection defaults to. |
