@@ -7,6 +7,7 @@ export default {
   "memgraph": "to Memgraph",
   "mongodb": "to MongoDB",
   "neo4j": "to Neo4j",
+  "neon": "to Neon",
   "oracle": "to Oracle",
   "postgres": "to PostgreSQL",
   "mysql": "to MySQL",
