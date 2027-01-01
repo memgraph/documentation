@@ -7,11 +7,12 @@
 
 import React, { useEffect, useRef, useState } from "react";
 
-type Kind = "table" | "graph" | "join" | "content" | "link";
+type Kind = "table" | "query" | "graph" | "join" | "content" | "link";
 type Tok = "c" | "p" | "l" | "n" | Kind;
 
 const KIND_NAME: Record<Kind, string> = {
   table: "mappedTableSource",
+  query: "mappedQuerySource",
   graph: "mappedGraphSource",
   join: "mappedJoinSource",
   content: "mappedContentSource",
@@ -391,7 +392,7 @@ function Zone({ x, label }: { x: number; label: string }) {
 
 // ── JSON with linked tokens ────────────────────────────────────────────────────
 // Markup: {{kind:link:text}} where kind is c (column), p (property), l (label),
-// n (connector) or a source kind (table, graph, join, content, link).
+// n (connector) or a source kind (table, query, graph, join, content, link).
 
 function Json({ src }: { src: string }) {
   const parts: React.ReactNode[] = [];
@@ -464,8 +465,8 @@ const SCENES: Scene[] = [
     lead: (
       <>
         A graph mapping lists <K>vertices</K> and <K>edges</K>. Each one names a label and says where its data
-        comes from with a <b>source block</b>. This store graph uses all of them: tables in PostgreSQL (<K>pg</K>),
-        nodes in Memgraph (<K>mg</K>). Click any element or step through the tabs.
+        comes from with a <b>source block</b>. This store graph uses all of them: tables and a query in PostgreSQL
+        (<K>pg</K>), nodes in Memgraph (<K>mg</K>). Click any element or step through the tabs.
       </>
     ),
     stage: (go) => (
@@ -473,10 +474,10 @@ const SCENES: Scene[] = [
         <Zone x={12} label="CONNECTORS" />
         <Zone x={440} label="THE GRAPH YOU QUERY" />
         <Card x={12} y={26} w={300} h={118} conn="pg" backend="PostgreSQL" kind="sql">
-          {["customers", "orders", "products", "ticket_content"].map((t, i) => (
+          {["customers", "orders", "products", "ticket_content", "SELECT … GROUP BY  (a query)"].map((t, i) => (
             <g key={t} className="mgm-fade" style={d(150 + i * 120)}>
-              <rect x={22} y={53 + 22 * i} width={9} height={9} rx={1.5} className="mgm-icofill" />
-              <text x={38} y={62 + 22 * i} className="mgm-mono mgm-val">
+              <rect x={22} y={53 + 18 * i} width={9} height={9} rx={i === 4 ? 4.5 : 1.5} className={i === 4 ? "mgm-icoquery" : "mgm-icofill"} />
+              <text x={38} y={62 + 18 * i} className="mgm-mono mgm-val">
                 {t}
               </text>
             </g>
@@ -500,9 +501,10 @@ const SCENES: Scene[] = [
         </Card>
         {/* flows: source → element */}
         <Flow x1={312} y1={58} x2={452} y2={62} kind="table" delay={700} />
-        <Flow x1={312} y1={80} x2={583} y2={56} kind="table" delay={800} dot={false} />
-        <Flow x1={312} y1={102} x2={668} y2={62} kind="table" delay={900} />
-        <Flow x1={312} y1={124} x2={668} y2={238} kind="content" delay={1000} />
+        <Flow x1={312} y1={76} x2={583} y2={56} kind="table" delay={800} dot={false} />
+        <Flow x1={312} y1={94} x2={668} y2={62} kind="table" delay={900} />
+        <Flow x1={312} y1={112} x2={668} y2={238} kind="content" delay={1000} />
+        <Flow x1={312} y1={130} x2={674} y2={152} kind="query" delay={1050} />
         <Flow x1={312} y1={215} x2={452} y2={215} kind="graph" delay={1100} />
         <Flow x1={312} y1={240} x2={668} y2={244} kind="graph" delay={1200} dot={false} />
         <Flow x1={312} y1={196} x2={668} y2={74} kind="link" delay={1300} />
@@ -511,6 +513,9 @@ const SCENES: Scene[] = [
         </g>
         <g className="mgm-click" onClick={() => go("link")}>
           <Dot cx={692} cy={62} label="Product" kind="table" r={24} ring="link" delay={1000} sub="linkKey" />
+        </g>
+        <g className="mgm-click" onClick={() => go("query")}>
+          <Dot cx={700} cy={152} label="Bestseller" kind="query" r={26} delay={1050} sub="query" />
         </g>
         <g className="mgm-click" onClick={() => go("graph")}>
           <Dot cx={476} cy={215} label="User" kind="graph" r={24} delay={1100} />
@@ -806,6 +811,132 @@ const SCENES: Scene[] = [
     ],
   },
   {
+    id: "query",
+    tab: "Query → vertex",
+    kind: "query",
+    h: 286,
+    title: "mappedQuerySource: a SELECT in place of a table",
+    lead: (
+      <>
+        When a node is better described by a query than by a table (rows joined, filtered or aggregated on the source,
+        like a view you could not create there), give the read-only <K>SELECT</K> itself. Its result rows become nodes,
+        and its result <b>columns</b> play the part of a table's.
+      </>
+    ),
+    stage: () => (
+      <>
+        <Zone x={12} label="A QUERY ON THE SOURCE" />
+        <Zone x={440} label="NODES" />
+        <Card x={12} y={26} w={318} h={118} conn="pg" backend="PostgreSQL" kind="sql" title="query">
+          <g className="mgm-fade" style={d(200)}>
+            <text x={24} y={56} className="mgm-mono">
+              <tspan className="mgm-c-query mgm-bold">SELECT </tspan>
+              <tspan className="mgm-val">p.</tspan>
+              <LinkedSpan link="pid" text="pid" cls="mgm-t-c" />
+              <tspan className="mgm-val">, p.</tspan>
+              <LinkedSpan link="title" text="title" cls="mgm-t-c" />
+              <tspan className="mgm-val">, SUM(o.qty) AS </tspan>
+              <LinkedSpan link="sold" text="sold" cls="mgm-t-c" />
+            </text>
+            <text x={24} y={73} className="mgm-mono mgm-val">
+              FROM products p JOIN orders o
+            </text>
+            <text x={38} y={90} className="mgm-mono mgm-val">
+              ON o.pid = p.pid
+            </text>
+            <text x={24} y={107} className="mgm-mono mgm-val">
+              GROUP BY p.pid, p.title
+            </text>
+            <text x={24} y={124} className="mgm-mono mgm-val">
+              HAVING SUM(o.qty) &gt;= 3
+            </text>
+          </g>
+        </Card>
+        <Table
+          x={12}
+          y={158}
+          w={318}
+          conn="pg"
+          name="its result rows"
+          cols={[
+            { n: "pid", link: "pid", w: 0.6 },
+            { n: "title", link: "title", w: 1.3 },
+            { n: "sold", link: "sold", w: 0.7 },
+          ]}
+          rows={[
+            ["10", "Desk lamp", "3"],
+            ["11", "Chair", "4"],
+          ]}
+          delay={500}
+          rowDelay={350}
+        />
+        <Flow x1={330} y1={220} x2={468} y2={72} kind="query" delay={1000} />
+        <Flow x1={330} y1={241} x2={502} y2={222} kind="query" delay={1350} />
+        <Chip x={396} y={150} kind="query" delay={800} />
+        <NodeCard
+          x={470}
+          y={30}
+          w={238}
+          label="Bestseller"
+          kind="query"
+          tag="id = pid 10"
+          delay={1100}
+          props={[
+            { k: "pid", v: "10", link: "pid" },
+            { k: "title", v: '"Desk lamp"', link: "title" },
+            { k: "copiesSold", v: "3", link: "sold" },
+          ]}
+        />
+        <Dot cx={530} cy={222} label="Bestseller" sub="pid 11" kind="query" r={28} delay={1450} />
+        <Note x={580} y={218} delay={1700}>
+          no table, no view:
+        </Note>
+        <Note x={580} y={232} delay={1700}>
+          MemGQL wraps the query
+        </Note>
+        <Note x={580} y={246} delay={1700}>
+          as a derived table
+        </Note>
+      </>
+    ),
+    json: `{ "label": {{l::"Bestseller"}},
+  {{query::"mappedQuerySource"}}: {
+    "connector": {{n::"pg"}},
+    "query": "SELECT p.pid, p.title, SUM(o.qty) AS sold FROM products p JOIN orders o ON o.pid = p.pid GROUP BY p.pid, p.title HAVING SUM(o.qty) >= 3",
+    "metaFields": { "id": {{c:pid:"pid"}} } },
+  "attributes": [
+    { "name": {{p:pid:"pid"}}, "type": "Int" },
+    { "name": {{p:title:"title"}} },
+    { "name": {{p:sold:"copiesSold"}}, "column": {{c:sold:"sold"}}, "type": "Int" } ] }`,
+    keys: (
+      <>
+        <K>query</K> → one read-only <K>SELECT</K> (a leading <K>WITH</K> is allowed) in the backend's dialect, without a
+        trailing <K>;</K> · <K>metaFields.id</K> and <K>attributes[].column</K> → <b>columns</b> of its result
+      </>
+    ),
+    query: {
+      gql: "MATCH (b:Bestseller) WHERE b.copiesSold > 3 RETURN b.title",
+      runs: ["pg   SELECT b.title FROM (SELECT p.pid, p.title, SUM(o.qty) AS sold … HAVING SUM(o.qty) >= 3) b WHERE b.sold > 3"],
+    },
+    notes: [
+      <>
+        The result has no primary key: keep the <K>id</K> columns unique, as you would for a view. MemGQL passes the query
+        text through unchanged.
+      </>,
+      <>
+        An edge can be query-backed too (<K>metaFields.from</K> / <K>to</K> name result columns), and a query-backed label
+        takes part in <K>mappedJoinSource</K> edges like any other.
+      </>,
+      <>
+        Read-only: <K>INSERT</K> and <K>DELETE</K> on it return an error. <K>GENERATE MAPPING</K> never produces one.
+      </>,
+      <>
+        SQL connectors only (PostgreSQL, MySQL, Oracle, SQL Server, Fabric, DuckDB, ClickHouse, Pinot, Snowflake, SAP HANA,
+        Redshift, Iceberg through Trino). MongoDB, <K>iceberg-direct</K>, Memgraph and Neo4j refuse it at load.
+      </>,
+    ],
+  },
+  {
     id: "graph",
     tab: "Native graph",
     kind: "graph",
@@ -1071,7 +1202,7 @@ const SCENES: Scene[] = [
         <K>attributes</K>, never both.
       </>,
       <>
-        The content connector is relational and differs from the vertex's own. Here the key is spelled{" "}
+        The content connector is relational or MongoDB, and differs from the vertex's own. Here the key is spelled{" "}
         <K>connector</K> only (no <K>catalog</K> alias).
       </>,
       <>A query reading content is a single MATCH … RETURN.</>,
@@ -1200,6 +1331,7 @@ function LinkedSpan({ link, text, cls }: { link: string; text: string; cls: stri
 
 const MATRIX: { k: Kind; on: string; conn: React.ReactNode; ids: React.ReactNode; names: string; attrs: string; go: string }[] = [
   { k: "table", on: "vertex, edge", conn: <><K>connector</K> (or <K>catalog</K>)</>, ids: <K>metaFields.id / from / to</K>, names: "columns", attrs: "on the element", go: "table-vertex" },
+  { k: "query", on: "vertex, edge", conn: <><K>connector</K> (or <K>catalog</K>)</>, ids: <K>metaFields.id / from / to</K>, names: "columns of the result", attrs: "on the element", go: "query" },
   { k: "graph", on: "vertex, edge", conn: <><K>connector</K> (or <K>catalog</K>)</>, ids: <>backend ids</>, names: "n/a", attrs: "on the element (names, types)", go: "graph" },
   { k: "join", on: "edge", conn: "none", ids: <K>fromKey / toKey</K>, names: "properties", attrs: "none", go: "join" },
   { k: "content", on: "vertex, add-on", conn: <K>connector</K>, ids: <K>key + keyColumn</K>, names: "property + column", attrs: "inside the block", go: "content" },
@@ -1294,7 +1426,7 @@ export default function MemGQLMappings() {
   return (
     <HlCtx.Provider value={{ hl, set: setHl }}>
       <div className="mgm" ref={rootRef}>
-        <style>{CSS}</style>
+        <style dangerouslySetInnerHTML={{ __html: CSS }} />
         <div className="mgm-tabs" role="tablist" aria-label="Mapping types">
           {SCENES.map((s, i) => (
             <button
@@ -1322,7 +1454,7 @@ export default function MemGQLMappings() {
         <div className="mgm-stagewrap">
           <svg className="mgm-stage" viewBox={`0 0 ${W} ${scene.h ?? H}`} role="img" aria-label={scene.title}>
             <defs>
-              {(["table", "graph", "join", "content", "link"] as Kind[]).map((k) => (
+              {(["table", "query", "graph", "join", "content", "link"] as Kind[]).map((k) => (
                 <marker key={k} id={`mgm-arr-${k}`} viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
                   <path d="M0,0 L10,5 L0,10 z" className={`mgm-fill-${k}`} />
                 </marker>
@@ -1402,12 +1534,12 @@ export default function MemGQLMappings() {
 const CSS = `
 .mgm{--bg:#fff;--panel:#fafafa;--card:#fff;--fg:#3f3f46;--soft:#71717a;--strong:#18181b;--bd:#0000001a;--rule:#0000000f;
 --code:#f6f6f7;--hl:#fde68a66;--col:#b45309;--prop:#15803d;--lab:#18181b;
---table:#2563eb;--graph:#c026d3;--join:#dc2626;--content:#0d9488;--link:#6d28d9;
+--table:#2563eb;--query:#ea580c;--graph:#c026d3;--join:#dc2626;--content:#0d9488;--link:#6d28d9;
 font-family:inherit;color:var(--fg);background:var(--panel);border:1px solid var(--bd);border-radius:12px;
 padding:14px 14px 10px;margin:24px 0;position:relative;overflow:hidden;container:mgm/inline-size}
 :is(html.dark,[data-theme="dark"]) .mgm{--bg:#0f0f10;--panel:#141414;--card:#1c1a1b;--fg:#c9c7ca;--soft:#a1a1aa;--strong:#fff;
 --bd:#ffffff22;--rule:#ffffff12;--code:#0c0c0d;--hl:#fbbf2433;--col:#fbbf24;--prop:#4ade80;--lab:#fff;
---table:#60a5fa;--graph:#e879f9;--join:#f87171;--content:#2dd4bf;--link:#a78bfa}
+--table:#60a5fa;--query:#fb923c;--graph:#e879f9;--join:#f87171;--content:#2dd4bf;--link:#a78bfa}
 .mgm *{box-sizing:border-box}
 .mgm code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
 .mgm-tabs{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
@@ -1436,6 +1568,7 @@ animation:mgm-prog linear both}
 .mgm-strong{fill:var(--strong)!important;font-weight:600}
 .mgm-ico{fill:none;stroke:var(--soft);stroke-width:1.1}
 .mgm-icofill{fill:none;stroke:var(--table);stroke-width:1.2}
+.mgm-icoquery{fill:none;stroke:var(--query);stroke-width:1.2}
 .mgm-colhead{fill:var(--code)}
 .mgm-hlbox{fill:var(--hl)}
 .mgm-rule{stroke:var(--rule)}
@@ -1449,15 +1582,15 @@ animation:mgm-prog linear both}
 .mgm-t-l{color:var(--lab);font-weight:600}
 .mgm-t-n{color:var(--soft);font-style:italic}
 .mgm-node{stroke-width:1.6;fill:var(--card)}
-.mgm-k-table{stroke:var(--table)}.mgm-k-graph{stroke:var(--graph)}.mgm-k-join{stroke:var(--join)}.mgm-k-content{stroke:var(--content)}.mgm-k-link{stroke:var(--link)}
+.mgm-k-table{stroke:var(--table)}.mgm-k-query{stroke:var(--query)}.mgm-k-graph{stroke:var(--graph)}.mgm-k-join{stroke:var(--join)}.mgm-k-content{stroke:var(--content)}.mgm-k-link{stroke:var(--link)}
 .mgm-ring{fill:none;stroke-width:2;stroke-dasharray:5 3}
-.mgm-fill-table{fill:var(--table);background:var(--table)}.mgm-fill-graph{fill:var(--graph);background:var(--graph)}
+.mgm-fill-table{fill:var(--table);background:var(--table)}.mgm-fill-query{fill:var(--query);background:var(--query)}.mgm-fill-graph{fill:var(--graph);background:var(--graph)}
 .mgm-fill-join{fill:var(--join);background:var(--join)}.mgm-fill-content{fill:var(--content);background:var(--content)}
 .mgm-fill-link{fill:var(--link);background:var(--link)}
-.mgm-c-table{fill:var(--table)!important;color:var(--table)}.mgm-c-graph{fill:var(--graph)!important;color:var(--graph)}
+.mgm-c-table{fill:var(--table)!important;color:var(--table)}.mgm-c-query{fill:var(--query)!important;color:var(--query)}.mgm-c-graph{fill:var(--graph)!important;color:var(--graph)}
 .mgm-c-join{fill:var(--join)!important;color:var(--join)}.mgm-c-content{fill:var(--content)!important;color:var(--content)}
 .mgm-c-link{fill:var(--link)!important;color:var(--link)}
-.mgm-s-table{stroke:var(--table)}.mgm-s-graph{stroke:var(--graph)}.mgm-s-join{stroke:var(--join)}.mgm-s-content{stroke:var(--content)}.mgm-s-link{stroke:var(--link)}
+.mgm-s-table{stroke:var(--table)}.mgm-s-query{stroke:var(--query)}.mgm-s-graph{stroke:var(--graph)}.mgm-s-join{stroke:var(--join)}.mgm-s-content{stroke:var(--content)}.mgm-s-link{stroke:var(--link)}
 .mgm-label{font-weight:700;font-size:11.5px;fill:var(--strong)!important}
 .mgm-tag{font-size:9.5px;fill:var(--soft)!important}
 .mgm-dotlabel{font-size:9.5px;font-weight:600;fill:var(--strong)!important}
@@ -1494,7 +1627,7 @@ overflow-x:auto;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;white-sp
 .mgm-jpunct{color:var(--soft)}
 .mgm-jkey{color:var(--fg)}
 .mgm-tok{border-radius:3px;padding:0 1px;transition:background .12s}
-.mgm-tok.mgm-t-table{color:var(--table);font-weight:600}.mgm-tok.mgm-t-graph{color:var(--graph);font-weight:600}
+.mgm-tok.mgm-t-table{color:var(--table);font-weight:600}.mgm-tok.mgm-t-query{color:var(--query);font-weight:600}.mgm-tok.mgm-t-graph{color:var(--graph);font-weight:600}
 .mgm-tok.mgm-t-join{color:var(--join);font-weight:600}.mgm-tok.mgm-t-content{color:var(--content);font-weight:600}
 .mgm-tok.mgm-t-link{color:var(--link);font-weight:600}
 .mgm-linked{text-decoration:underline dotted;text-underline-offset:3px}
