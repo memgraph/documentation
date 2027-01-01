@@ -36,7 +36,9 @@ The build also generates the sitemap and the `llms.txt` files.
 
 ## Check your changes
 
-Two checks run on every pull request. You can run them before you push:
+Two checks run on pull requests: `pnpm check` on every one, and the
+examples check on pull requests into `main` (a release branch documents a
+Memgraph version that isn't out yet). You can run both before you push:
 
 ```bash
 pnpm check
@@ -47,7 +49,8 @@ python3 scripts/check-examples.py --base origin/main
   takes about a second.
 - `check-examples.py` runs the Cypher examples on the pages you changed on
   Memgraph in Docker, and checks the procedure, function and flag names they
-  use. It needs Docker.
+  use. It needs Docker. With `--content <folder>` it checks pages outside
+  `pages/`: the blog in `memgraph/worldwideweb` runs it on its posts this way.
 
 After a deploy, `python3 scripts/check-agent-access.py` checks that AI agents
 can reach and read the published docs: `llms.txt`, `robots.txt`, markdown

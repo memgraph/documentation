@@ -37,7 +37,7 @@ export default function ConnectAI() {
       <button
         type="button"
         onClick={open}
-        className="whitespace-nowrap rounded-full border border-[#8C0081] px-3 py-1 text-sm font-medium text-[#8C0081] hover:bg-[#8C0081] hover:text-white dark:border-[#e27ad6] dark:text-[#e27ad6] dark:hover:bg-[#e27ad6] dark:hover:text-[#231F20]"
+        className="hidden whitespace-nowrap rounded-full border border-[#8C0081] px-3 py-1 sm:inline-block text-sm font-medium text-[#8C0081] hover:bg-[#8C0081] hover:text-white dark:border-[#e27ad6] dark:text-[#e27ad6] dark:hover:bg-[#e27ad6] dark:hover:text-[#231F20]"
       >
         Connect AI
       </button>
@@ -117,7 +117,7 @@ export default function ConnectAI() {
           <p className="mt-4 text-sm opacity-80">
             Endpoint: <code>{DOCS_MCP_URL}</code>.{" "}
             <Link
-              href="/getting-started/coding-with-ai/docs-mcp"
+              href="/database/getting-started/coding-with-ai/docs-mcp"
               onClick={() => dialog.current?.close()}
               className="text-[#8C0081] underline dark:text-[#e27ad6]"
             >

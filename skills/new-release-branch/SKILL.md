@@ -74,7 +74,7 @@ git checkout main && git pull
 git checkout -b release/<version>
 ```
 
-## Step 4 — Edit `pages/release-notes.mdx`
+## Step 4 — Edit `pages/database/release-notes.mdx`
 
 The file has this high-level structure:
 
@@ -172,7 +172,7 @@ version matches its heading.
 ## Step 5 — Commit and push
 
 ```bash
-git add pages/release-notes.mdx
+git add pages/database/release-notes.mdx
 git commit -m "Add Memgraph <new_version> release note titles"
 git push -u origin release/<version>
 ```
@@ -221,7 +221,21 @@ gh api repos/memgraph/memgraph/milestones/<milestone_number> --method PATCH \
 }DOCS -> https://github.com/memgraph/documentation/pull/<pr_number>"
 ```
 
-## Step 8 — Report back
+## Step 8 — Move open docs PRs to this release
+
+Docs PRs opened before the release started, or left behind when their
+product PR moved to this milestone, still target another branch. List the
+open docs PRs that name a PR in the new Memgraph milestone:
+
+```bash
+python3 skills/check-release/scripts/overview.py mg-v<version> --json findings.json
+jq '.docs_prs_to_move' findings.json
+```
+
+Show the list and offer to move each one, following [Move a docs PR to
+another release](../check-release/SKILL.md#move-a-docs-pr-to-another-release).
+
+## Step 9 — Report back
 
 Print the PR URL and the docs milestone URL, and remind the user to:
 - Point docs PRs for the release at `release/<version>` and the `<version>`
