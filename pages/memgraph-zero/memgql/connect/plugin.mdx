@@ -1,0 +1,423 @@
+---
+title: Connector plugins
+description: Build your own MemGQL connector in Rust and load it at runtime.
+---
+
+import { Callout } from 'nextra/components'
+
+# Connector plugins
+
+When MemGQL has no connector for your data system, or the built-in one doesn't
+work with your version of it, you can write your own. A **connector plugin** is
+a small Rust library that MemGQL loads when it starts a connector. The plugin
+connects to the system and runs work on it. MemGQL parses and plans the query,
+maps it onto your tables, and joins the results with your other graphs, the
+same way it does for a built-in connector.
+
+<Callout type="info">
+Connector plugins are a **MemGQL Enterprise** feature. MemGQL must run with a
+valid `MEMGQL_ENTERPRISE_LICENSE` and `MEMGQL_ORGANIZATION_NAME`. Without them,
+`ADD CONNECTOR … TYPE plugin` is refused with `Connector plugins need MemGQL
+Enterprise`.
+</Callout>
+
+A plugin works in one of two **modes**:
+
+| Mode | MemGQL sends the plugin | The plugin does | Use it for |
+|---|---|---|---|
+| `sql` | SQL in a dialect the plugin picks, with bind parameters | Runs each statement with its own driver and returns the rows | Any system that speaks SQL, including a version of Oracle, SQL Server or MySQL that the built-in driver doesn't support |
+| `scan` | The name of a table, its columns, and an optional filter | Returns the table's rows, and appends rows for `INSERT` | Systems without SQL: an HTTP API, a file format, a proprietary store |
+
+In `sql` mode, filters, joins, traversals, aggregations and writes all run in
+your system, as they do with a built-in SQL connector. In `scan` mode, MemGQL
+runs the query itself over the rows the plugin returns.
+
+This page builds a complete plugin for **SQLite**, which MemGQL doesn't support
+out of the box, and queries a SQLite database as a graph.
+
+## 1. Get the SDK
+
+Plugins are built against the `memgql-connector-sdk` crate. Every MemGQL image
+ships the version of it that the image speaks. Copy it out into a new working
+directory:
+
+```bash
+mkdir memgql-plugins && cd memgql-plugins
+docker create --name memgql-sdk memgraph/memgql:latest
+docker cp memgql-sdk:/usr/local/share/memgql/connector-sdk ./connector-sdk
+docker rm memgql-sdk
+```
+
+Build your plugin against the SDK from the same image you run. A plugin built
+against a different protocol version is refused when it loads, with a message
+that names both versions.
+
+## 2. Create the plugin crate
+
+```bash
+cargo new --lib memgql-sqlite
+```
+
+Replace `memgql-sqlite/Cargo.toml` with this. `crate-type = ["cdylib"]` makes
+Cargo build a shared library (`libmemgql_sqlite.so`) that MemGQL can load:
+
+```toml
+[package]
+name = "memgql-sqlite"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+memgql-connector-sdk = { path = "../connector-sdk" }
+# `bundled` compiles SQLite into the plugin, so it needs no system library.
+rusqlite = { version = "0.37", features = ["bundled"] }
+```
+
+## 3. Write the connector
+
+A plugin is one type that implements the `Connector` trait, and one
+`export_connector!` line. Replace `memgql-sqlite/src/lib.rs` with this:
+
+```rust
+use memgql_connector_sdk::{
+    export_connector, ConnectionConfig, Connector, Dialect, Manifest, QueryResult, Rows,
+    Statement, Value,
+};
+use rusqlite::types::{Value as SqlValue, ValueRef};
+use rusqlite::{params_from_iter, Connection, OpenFlags};
+
+pub struct Sqlite {
+    conn: Connection,
+}
+
+impl Connector for Sqlite {
+    /// What the plugin is. `sql` mode, with the DuckDB dialect: it is the
+    /// closest to SQLite (`?` placeholders, LIMIT/OFFSET, RETURNING).
+    fn manifest() -> Manifest {
+        Manifest::sql("sqlite", env!("CARGO_PKG_VERSION"), Dialect::Duckdb)
+    }
+
+    /// Called for each connection MemGQL opens. `config` holds the URI, USER,
+    /// PASSWORD, DATABASE, CATALOG, SCHEMA and TOKEN of the connector.
+    fn connect(config: ConnectionConfig) -> Result<Self, String> {
+        let path = config.uri.ok_or("sqlite: URI '<database file>' is required")?;
+        // Open an existing file only, so a typo in the path is an error.
+        let flags = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+        let conn = Connection::open_with_flags(&path, flags)
+            .map_err(|e| format!("sqlite: cannot open '{}': {}", path, e))?;
+        Ok(Sqlite { conn })
+    }
+
+    /// Run one statement MemGQL translated.
+    fn execute(&mut self, statement: Statement) -> Result<QueryResult, String> {
+        let params: Vec<SqlValue> = statement.params.iter().map(to_sqlite).collect();
+        let mut stmt = self.conn.prepare(&statement.sql).map_err(|e| e.to_string())?;
+
+        if !statement.returns_rows {
+            let n = stmt.execute(params_from_iter(params)).map_err(|e| e.to_string())?;
+            return Ok(QueryResult::Affected(n as u64));
+        }
+
+        let columns: Vec<String> = stmt.column_names().iter().map(|c| c.to_string()).collect();
+        let mut rows = stmt.query(params_from_iter(params)).map_err(|e| e.to_string())?;
+        let mut out = Vec::new();
+        while let Some(row) = rows.next().map_err(|e| e.to_string())? {
+            let mut cells = Vec::with_capacity(columns.len());
+            for i in 0..columns.len() {
+                cells.push(from_sqlite(row.get_ref(i).map_err(|e| e.to_string())?));
+            }
+            out.push(cells);
+        }
+        Ok(QueryResult::Rows(Rows { columns, rows: out }))
+    }
+}
+
+/// A MemGQL value as a SQLite value. SQLite stores booleans as 0 and 1.
+fn to_sqlite(v: &Value) -> SqlValue {
+    match v {
+        Value::Null => SqlValue::Null,
+        Value::Bool(b) => SqlValue::Integer(*b as i64),
+        Value::Int(n) => SqlValue::Integer(*n),
+        Value::Float(f) => SqlValue::Real(*f),
+        Value::Text(s) => SqlValue::Text(s.clone()),
+        Value::Bytes(b) => SqlValue::Blob(b.clone()),
+        other => SqlValue::Text(format!("{:?}", other)),
+    }
+}
+
+/// A SQLite value as a MemGQL value.
+fn from_sqlite(v: ValueRef<'_>) -> Value {
+    match v {
+        ValueRef::Null => Value::Null,
+        ValueRef::Integer(n) => Value::Int(n),
+        ValueRef::Real(f) => Value::Float(f),
+        ValueRef::Text(t) => Value::Text(String::from_utf8_lossy(t).into_owned()),
+        ValueRef::Blob(b) => Value::Bytes(b.to_vec()),
+    }
+}
+
+export_connector!(Sqlite);
+```
+
+An `Err` returned from `connect` or `execute` reaches the client as the error
+message, prefixed with `plugin 'sqlite':`, so say what the user should change.
+A panic in the plugin is caught and reported the same way. Don't build the
+plugin with `panic = "abort"`, because an abort would stop MemGQL.
+
+## 4. Build it for the MemGQL image
+
+The MemGQL image runs Linux on Debian bookworm, so build the plugin in the
+matching Rust image. The output is the same on `amd64` and `arm64`, as long as
+you build on the same architecture as the machine that runs MemGQL:
+
+```bash
+docker run --rm -v "$PWD":/work -w /work/memgql-sqlite rust:1.95-bookworm \
+    cargo build --release
+mkdir -p plugins
+cp memgql-sqlite/target/release/libmemgql_sqlite.so plugins/
+```
+
+## 5. Create a database
+
+Use any SQLite database you already have, or create this one with the `sqlite3`
+command-line tool:
+
+```bash
+mkdir -p data
+sqlite3 data/social.db <<'SQL'
+CREATE TABLE persons (id INTEGER PRIMARY KEY, name TEXT NOT NULL, age INTEGER);
+CREATE TABLE companies (id INTEGER PRIMARY KEY, name TEXT NOT NULL);
+CREATE TABLE knows (
+    id INTEGER PRIMARY KEY,
+    from_id INTEGER NOT NULL REFERENCES persons(id),
+    to_id INTEGER NOT NULL REFERENCES persons(id)
+);
+CREATE TABLE works_at (
+    id INTEGER PRIMARY KEY,
+    person_id INTEGER NOT NULL REFERENCES persons(id),
+    company_id INTEGER NOT NULL REFERENCES companies(id)
+);
+
+INSERT INTO persons (name, age) VALUES
+    ('Alice', 30), ('Bob', 25), ('Charlie', 35), ('Diana', 28), ('Eve', 22);
+INSERT INTO companies (name) VALUES ('Acme Corp'), ('Globex');
+INSERT INTO knows (from_id, to_id) VALUES (1, 2), (1, 3), (2, 4);
+INSERT INTO works_at (person_id, company_id) VALUES (1, 1), (2, 1), (3, 2);
+SQL
+```
+
+## 6. Write the mapping
+
+Save as `data/mapping.json`. The format is the same as for every SQL connector
+(see [mapping schema](/memgraph-zero/memgql/reference#mapping-schema)):
+
+```json
+{
+  "vertices": [
+    {
+      "label": "Person",
+      "mappedTableSource": { "connector": "lite", "table": "persons", "metaFields": { "id": "id" } },
+      "attributes": [ { "name": "name" }, { "name": "age", "type": "Int" } ]
+    },
+    {
+      "label": "Company",
+      "mappedTableSource": { "connector": "lite", "table": "companies", "metaFields": { "id": "id" } },
+      "attributes": [ { "name": "name" } ]
+    }
+  ],
+  "edges": [
+    {
+      "label": "KNOWS",
+      "from": "Person",
+      "to": "Person",
+      "mappedTableSource": {
+        "connector": "lite",
+        "table": "knows",
+        "metaFields": { "id": "id", "from": "from_id", "to": "to_id" }
+      }
+    },
+    {
+      "label": "WORKS_AT",
+      "from": "Person",
+      "to": "Company",
+      "mappedTableSource": {
+        "connector": "lite",
+        "table": "works_at",
+        "metaFields": { "id": "id", "from": "person_id", "to": "company_id" }
+      }
+    }
+  ]
+}
+```
+
+## 7. Start MemGQL with the plugin directory
+
+MemGQL loads plugins only from the directory named by `MEMGQL_PLUGIN_DIR`.
+Without it, no plugin loads. Mount your `plugins` directory there, and the
+database and mapping next to it:
+
+```bash
+docker run --rm \
+    --name memgql \
+    --stop-timeout 2 \
+    -p 7688:7688 \
+    --env CONNECTOR_TYPE=multi \
+    --env MEMGQL_ENTERPRISE_LICENSE='mglk-...' \
+    --env MEMGQL_ORGANIZATION_NAME='<your organization>' \
+    --env MEMGQL_PLUGIN_DIR=/plugins \
+    --mount type=bind,source="$PWD/plugins",target=/plugins,readonly \
+    --mount type=bind,source="$PWD/data",target=/data \
+    memgraph/memgql:latest
+```
+
+The `data` mount is writable because SQLite writes its journal next to the
+database file.
+
+## 8. Register the connector and query
+
+```bash
+mgconsole --port 7688
+```
+
+`PATH` names the library file in the plugin directory. All the other options
+are passed to your plugin's `connect`:
+
+```gql
+ADD CONNECTOR lite TYPE plugin PATH 'libmemgql_sqlite.so' URI '/data/social.db';
+CREATE GRAPH social FROM FILE '/data/mapping.json';
+MATCH (n:Person) RETURN n.name ORDER BY n.name;
+```
+
+```gql
+MATCH (p:Person)-[:WORKS_AT]->(c:Company) RETURN p.name, c.name ORDER BY p.name;
+```
+
+Writes are translated into SQL and run by the plugin too:
+
+```gql
+INSERT (:Person {name: 'Frank', age: 41});
+MATCH (p:Person) WHERE p.age > 30 RETURN p.name ORDER BY p.name;
+```
+
+To see the SQL MemGQL sends to your plugin, start MemGQL with
+`--log-level=DEBUG`.
+
+## Choosing a dialect
+
+In `sql` mode the manifest names the dialect MemGQL writes. Pick the one your
+system is closest to. Placeholders, `LIMIT` syntax, identifier quoting and the
+functions used for aggregation all follow it:
+
+| `Dialect::` | Placeholders | Row limit | Good starting point for |
+|---|---|---|---|
+| `Postgres` | `$1` | `LIMIT … OFFSET` | PostgreSQL-compatible systems (CockroachDB, YugabyteDB, Greenplum) |
+| `Mysql` | `?` | `LIMIT … OFFSET` | MySQL and MariaDB versions the built-in driver doesn't reach |
+| `Oracle` | `:1` | `OFFSET … FETCH` | Oracle versions the built-in driver doesn't reach |
+| `SqlServer` | `@P1` | `OFFSET … FETCH` | SQL Server versions and Azure SQL variants |
+| `Duckdb` | `?` | `LIMIT … OFFSET` | SQLite and other embedded engines |
+| `Trino` | inline values | `LIMIT` | Trino, Presto and other engines without bind parameters |
+| `Clickhouse`, `Snowflake`, `Hana`, `Redshift`, `Pinot` | as their built-in connectors | | Systems that speak those dialects |
+
+If a query needs a function that your system doesn't have, such as the
+`ARRAY_AGG` that `collect()` uses in the DuckDB dialect, the statement fails
+with your system's own error message. The rest of the queries work.
+
+## Scan mode
+
+For a system without SQL, declare `scan` mode and implement `scan` instead of
+`execute`. MemGQL asks for one table at a time, names the columns it needs and
+passes a `filter` you may use to read less. MemGQL applies every filter again to
+what you return, so returning more rows than match is always correct:
+
+```rust
+use memgql_connector_sdk::*;
+
+impl Connector for MyApi {
+    fn manifest() -> Manifest {
+        Manifest::scan("my-api", env!("CARGO_PKG_VERSION"))
+    }
+
+    fn connect(config: ConnectionConfig) -> Result<Self, String> { /* … */ }
+
+    /// `request.table`, `request.columns`, and `request.filter`
+    /// (Eq, In, Lt, …, And, Or over the table's columns).
+    fn scan(&mut self, request: ScanRequest) -> Result<Rows, String> {
+        // Return `Rows { columns: request.columns, rows }`.
+    }
+
+    /// Optional: rows for `INSERT`. Without it the connector is read-only.
+    fn append(&mut self, request: AppendRequest) -> Result<u64, String> { /* … */ }
+}
+```
+
+In scan mode `INSERT` appends rows, and `DELETE`, `SET` and `REMOVE` are
+refused. Keys must be single columns, and elements map to named tables, not to
+`mappedQuerySource`.
+
+## Let DESCRIBE CONNECTOR read your tables
+
+Implement `describe` to return your tables, columns and keys. `DESCRIBE
+CONNECTOR lite` and `GENERATE MAPPING` then work on the plugin, the same way
+they do on a built-in connector:
+
+```rust
+fn describe(&mut self) -> Result<Option<Catalog>, String> {
+    let mut catalog = Catalog::default();
+    // For each column:
+    catalog.columns.push(CatalogColumn {
+        schema: "main".into(), table: "persons".into(), column: "name".into(),
+        data_type: "TEXT".into(), nullable: false,
+    });
+    // catalog.primary_keys: KeyColumn { schema, table, column }
+    // catalog.foreign_keys: ForeignKeyColumn { constraint, schema, table, column,
+    //                        referenced_schema, referenced_table, referenced_column }
+    Ok(Some(catalog))
+}
+```
+
+## Test without MemGQL
+
+`memgql_connector_sdk::handle::<T>(request)` answers a request exactly as the
+loaded library does, so you can test a plugin with `cargo test`:
+
+```rust
+#[test]
+fn opens_and_answers() {
+    use memgql_connector_sdk::{handle, Request, Response};
+    let r = handle::<Sqlite>(Request::Open {
+        config: ConnectionConfig { uri: Some("test.db".into()), ..Default::default() },
+    });
+    assert!(matches!(r, Response::Opened(_)));
+}
+```
+
+## Reference
+
+| Item | Value |
+|---|---|
+| Connector type | `plugin` |
+| `ADD CONNECTOR` | `ADD CONNECTOR <name> TYPE plugin PATH '<library>' [URI '…'] [USER '…'] [PASSWORD '…'] [DATABASE '…'] [CATALOG '…'] [SCHEMA '…'] [TOKEN '…']` |
+| Schema file | `{ "name": "lite", "type": "plugin", "connection": { "path": "libmemgql_sqlite.so", "uri": "/data/social.db" } }` |
+| Plugin directory | `MEMGQL_PLUGIN_DIR`. `PATH` is relative to it, and a path outside it is refused, symbolic links included. |
+| Standalone mode | `CONNECTOR_TYPE=plugin` with `PLUGIN_PATH`, `PLUGIN_URI`, `PLUGIN_USER`, `PLUGIN_PASSWORD`, `PLUGIN_DATABASE`, `PLUGIN_CATALOG`, `PLUGIN_SCHEMA`, `PLUGIN_TOKEN` and `MAPPING_FILE` |
+| Values | `Null`, `Bool`, `Int` (64-bit), `Float` (64-bit), `Text`, `Bytes`, `List`, `Map`. Return dates and times as ISO-8601 text. |
+| Connections | MemGQL opens one plugin connection per pooled connection and calls each one from one thread at a time. Different connections may be called at the same time. |
+
+Each library is loaded once per MemGQL process. To load a rebuilt plugin,
+restart MemGQL. Secret references (`env:` and `file:`) in the connector's
+options are resolved before your plugin sees them.
+
+## Troubleshooting
+
+| Error | Fix |
+|---|---|
+| `Connector plugins need MemGQL Enterprise` | Start MemGQL with a valid `MEMGQL_ENTERPRISE_LICENSE` and `MEMGQL_ORGANIZATION_NAME`. `SHOW LICENSE` shows the license in force. |
+| `no plugin directory` | Set `MEMGQL_PLUGIN_DIR` and mount the directory that holds the library. |
+| `library '…' not found in the plugin directory` | Check the file name in `PATH`. The error lists the libraries in the directory. |
+| `could not load '…'` | The library was built for another platform. Build it in `rust:1.95-bookworm` on the architecture MemGQL runs on. |
+| `is not a MemGQL connector plugin` | The library doesn't call `export_connector!`, or it wasn't built as a `cdylib`. |
+| `was built for plugin ABI N, this MemGQL speaks ABI M` | Copy the SDK out of the image you run (step 1) and rebuild. |
+| `plugin 'sqlite': no such table: …` | Your plugin's own error. Check the mapping's table names against the database. |
