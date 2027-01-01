@@ -13,6 +13,7 @@ export default {
   "mysql": "to MySQL",
   "sqlserver": "to SQL Server",
   "pinot": "to Pinot",
+  "plugin": "to your own system (plugin)",
   "redshift": "to Amazon Redshift",
   "snowflake": "to Snowflake",
   "supabase": "to Supabase",
